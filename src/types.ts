@@ -99,9 +99,27 @@ export type EmotionId =
   | 'sit'
   | 'eat'
   | 'drink_gulp'
-  | 'hug';
+  | 'hug'
+  | 'attack_swing'
+  | 'attack_punch'
+  | 'attack_kick'
+  | 'attack_shoot'
+  | 'hit_stun'
+  | 'dead';
 
 export type EmoteId = 'none' | DanceId | EmotionId;
+
+export type WeaponId =
+  | 'none'
+  | 'porrete'
+  | 'martelo'
+  | 'peixeira'
+  | 'taco'
+  | 'garrafada'
+  | 'chinelo'
+  | 'estilingue'
+  | 'pistola'
+  | 'bomba';
 
 export type ConsumableId =
   | 'none'
@@ -213,6 +231,9 @@ export interface RemotePlayerState {
   hasDrink: boolean;
   isMoving: boolean;
   isSprinting: boolean;
+  weapon?: WeaponId;
+  hp?: number;
+  isDead?: boolean;
 }
 
 export interface RemotePlayerRuntime {
@@ -230,6 +251,9 @@ export interface RemotePlayerRuntime {
   hasDrink: boolean;
   isMoving: boolean;
   isSprinting: boolean;
+  weapon: WeaponId;
+  hp: number;
+  isDead: boolean;
   speechText: string;
   speechTimer: number;
 }
@@ -247,6 +271,7 @@ export interface PrivateMessage {
   imageUrl?: string;
   viewOnce?: boolean;
   viewed?: boolean;
+  createdAtMs?: number;
 }
 
 export interface CuteOutfitDef {
@@ -408,6 +433,7 @@ export interface ChatMessage {
   sender: string;
   text: string;
   system?: boolean;
+  createdAtMs: number;
 }
 
 export interface BubbleData {
@@ -419,6 +445,8 @@ export interface BubbleData {
   y: number;
   isPlayer: boolean;
   photoUrl?: string;
+  hp?: number;
+  isDead?: boolean;
 }
 
 export interface NearbyDoor {
@@ -553,7 +581,9 @@ export interface AvatarPivots {
   rightLeg: THREE.Group;
   drink: THREE.Group;
   consumableProps?: Record<string, THREE.Group>;
+  weaponProps?: Record<string, THREE.Group>;
   dizzyStars?: THREE.Group;
+  koHalo?: THREE.Mesh;
   aura: THREE.Mesh | null;
   contactShadow: THREE.Mesh;
   faceRig: AvatarFaceRig;
@@ -576,6 +606,8 @@ export interface AvatarAnimState {
   jumpOffset?: number;
   hasDrink?: boolean;
   heldItem?: ConsumableId;
+  weapon?: WeaponId;
+  isDead?: boolean;
   drunkLevel?: number;
   windStrength?: number;
   windSwayX?: number;

@@ -7,6 +7,7 @@ import type {
   AvatarFaceRig,
   AvatarPivots,
   EmoteId,
+  WeaponId,
 } from '../types';
 
 export const isSoftwareGl: boolean = (() => {
@@ -1425,7 +1426,240 @@ export function createAvatarMesh(config: AvatarConfig, hasRewardAura = false): T
     }
   });
 
-  // Orbiting Golden Dizzy Stars above Head (shown when drunk!)
+  // Composite 3D Cartoon Brawl Weapons mounted in Right Hand!
+  const weaponProps: Record<string, THREE.Group> = {};
+  const addWeaponProp = (key: string, builder: (g: THREE.Group) => void) => {
+    const g = new THREE.Group();
+    g.position.set(0, -0.35, 0.14);
+    builder(g);
+    g.visible = false;
+    rightArmPivot.add(g);
+    weaponProps[key] = g;
+  };
+
+  // 1. Porrete de Madeira (Tacape cônico com anéis de ferro e pregos cartoon)
+  addWeaponProp('porrete', (g) => {
+    const woodMat = new THREE.MeshStandardMaterial({ color: '#854d0e', roughness: 0.82 });
+    const darkWoodMat = new THREE.MeshStandardMaterial({ color: '#451a03', roughness: 0.9 });
+    const ironMat = new THREE.MeshStandardMaterial({ color: '#475569', metalness: 0.72, roughness: 0.35 });
+    const club = new THREE.Mesh(new THREE.CylinderGeometry(0.115, 0.042, 0.92, 10), woodMat);
+    club.position.set(0, 0.34, 0.08);
+    club.rotation.x = 0.25;
+    club.castShadow = true;
+    const grip = new THREE.Mesh(new THREE.CylinderGeometry(0.048, 0.048, 0.24, 10), darkWoodMat);
+    grip.position.set(0, -0.02, 0.0);
+    grip.rotation.x = 0.25;
+    const ring1 = new THREE.Mesh(new THREE.CylinderGeometry(0.105, 0.095, 0.06, 10), ironMat);
+    ring1.position.set(0, 0.56, 0.14);
+    ring1.rotation.x = 0.25;
+    g.add(club, grip, ring1);
+    for (let i = 0; i < 4; i++) {
+      const a = (i / 4) * Math.PI * 2;
+      const stud = new THREE.Mesh(new THREE.ConeGeometry(0.026, 0.07, 6), ironMat);
+      stud.position.set(Math.cos(a) * 0.115, 0.65, 0.16 + Math.sin(a) * 0.115);
+      stud.rotation.z = -Math.cos(a) * (Math.PI / 2);
+      stud.rotation.x = Math.sin(a) * (Math.PI / 2);
+      g.add(stud);
+    }
+  });
+
+  // 2. Martelão Gigante Cartoon (Marretão vermelho/amarelo com cabo de madeira)
+  addWeaponProp('martelo', (g) => {
+    const handle = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.036, 0.042, 0.95, 10),
+      new THREE.MeshStandardMaterial({ color: '#a16207', roughness: 0.78 })
+    );
+    handle.position.set(0, 0.36, 0.06);
+    handle.rotation.x = 0.2;
+    const head = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.19, 0.19, 0.56, 14),
+      new THREE.MeshStandardMaterial({ color: '#dc2626', roughness: 0.35, metalness: 0.18 })
+    );
+    head.rotation.z = Math.PI / 2;
+    head.position.set(0, 0.78, 0.15);
+    head.castShadow = true;
+    const capMat = new THREE.MeshStandardMaterial({ color: '#facc15', roughness: 0.28, metalness: 0.45 });
+    const capL = new THREE.Mesh(new THREE.CylinderGeometry(0.205, 0.205, 0.07, 14), capMat);
+    capL.rotation.z = Math.PI / 2;
+    capL.position.set(-0.26, 0.78, 0.15);
+    const capR = capL.clone();
+    capR.position.x = 0.26;
+    g.add(handle, head, capL, capR);
+  });
+
+  // 3. Taco de Beisebol (Alumínio / Madeira com fita preta no cabo)
+  addWeaponProp('taco', (g) => {
+    const bat = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.072, 0.028, 1.02, 12),
+      new THREE.MeshStandardMaterial({ color: '#e2e8f0', metalness: 0.68, roughness: 0.26 })
+    );
+    bat.position.set(0, 0.4, 0.08);
+    bat.rotation.x = 0.25;
+    bat.castShadow = true;
+    const grip = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.036, 0.032, 0.28, 10),
+      new THREE.MeshStandardMaterial({ color: '#0f172a', roughness: 0.9 })
+    );
+    grip.position.set(0, 0.02, -0.02);
+    grip.rotation.x = 0.25;
+    const stripe = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.074, 0.068, 0.12, 12),
+      new THREE.MeshStandardMaterial({ color: '#ef4444', roughness: 0.4 })
+    );
+    stripe.position.set(0, 0.66, 0.15);
+    stripe.rotation.x = 0.25;
+    g.add(bat, grip, stripe);
+  });
+
+  // 4. Peixeira Sertaneja (Cabo madeira, guarda latão, lâmina metálica)
+  addWeaponProp('peixeira', (g) => {
+    const handle = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.036, 0.04, 0.24, 10),
+      new THREE.MeshStandardMaterial({ color: '#5c2d0e', roughness: 0.8 })
+    );
+    handle.rotation.x = 0.35;
+    const guard = new THREE.Mesh(
+      new THREE.BoxGeometry(0.14, 0.035, 0.07),
+      new THREE.MeshStandardMaterial({ color: '#f59e0b', metalness: 0.78, roughness: 0.25 })
+    );
+    guard.position.set(0, 0.12, 0.04);
+    guard.rotation.x = 0.35;
+    const blade = new THREE.Mesh(
+      new THREE.BoxGeometry(0.022, 0.66, 0.11),
+      new THREE.MeshStandardMaterial({ color: '#e2e8f0', metalness: 0.88, roughness: 0.18 })
+    );
+    blade.position.set(0, 0.44, 0.16);
+    blade.rotation.x = 0.35;
+    blade.castShadow = true;
+    const tip = new THREE.Mesh(
+      new THREE.ConeGeometry(0.056, 0.14, 4),
+      new THREE.MeshStandardMaterial({ color: '#f8fafc', metalness: 0.9, roughness: 0.15 })
+    );
+    tip.position.set(0, 0.81, 0.29);
+    tip.rotation.x = 0.35;
+    tip.scale.set(0.35, 1, 1);
+    g.add(handle, guard, blade, tip);
+  });
+
+  // 5. Garrafada de Boteco (Garrafa verde alta estilizada)
+  addWeaponProp('garrafada', (g) => {
+    const glassMat = new THREE.MeshStandardMaterial({
+      color: '#15803d',
+      roughness: 0.18,
+      metalness: 0.1,
+      transparent: true,
+      opacity: 0.92,
+    });
+    const body = new THREE.Mesh(new THREE.CylinderGeometry(0.072, 0.072, 0.32, 12), glassMat);
+    body.position.set(0, 0.24, 0.06);
+    body.rotation.x = 0.2;
+    const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.028, 0.068, 0.22, 10), glassMat);
+    neck.position.set(0, 0.02, 0.01);
+    neck.rotation.x = 0.2;
+    const label = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.075, 0.075, 0.12, 12),
+      new THREE.MeshStandardMaterial({ color: '#fef08a', roughness: 0.6 })
+    );
+    label.position.set(0, 0.24, 0.06);
+    label.rotation.x = 0.2;
+    g.add(body, neck, label);
+  });
+
+  // 6. Chinelada Havaiana (Sola azul/branca + tira V clássica)
+  addWeaponProp('chinelo', (g) => {
+    const sole = new THREE.Mesh(
+      new THREE.BoxGeometry(0.16, 0.04, 0.34),
+      new THREE.MeshStandardMaterial({ color: '#0284c7', roughness: 0.55 })
+    );
+    sole.position.set(0, 0.14, 0.1);
+    sole.rotation.x = 0.7;
+    const topSole = new THREE.Mesh(
+      new THREE.BoxGeometry(0.15, 0.015, 0.32),
+      new THREE.MeshStandardMaterial({ color: '#f8fafc', roughness: 0.6 })
+    );
+    topSole.position.set(0, 0.16, 0.12);
+    topSole.rotation.x = 0.7;
+    const strapMat = new THREE.MeshStandardMaterial({ color: '#facc15', roughness: 0.45 });
+    const strapL = new THREE.Mesh(new THREE.CylinderGeometry(0.016, 0.016, 0.18, 6), strapMat);
+    strapL.position.set(-0.04, 0.19, 0.15);
+    strapL.rotation.set(0.7, 0, -0.45);
+    const strapR = strapL.clone();
+    strapR.position.x = 0.04;
+    strapR.rotation.z = 0.45;
+    g.add(sole, topSole, strapL, strapR);
+  });
+
+  // 7. Baladeira / Estilingue (Forquilha Y de madeira + elástico vermelho)
+  addWeaponProp('estilingue', (g) => {
+    const woodMat = new THREE.MeshStandardMaterial({ color: '#92400e', roughness: 0.85 });
+    const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.028, 0.032, 0.24, 8), woodMat);
+    stem.position.set(0, 0.06, 0.05);
+    const forkL = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.026, 0.22, 8), woodMat);
+    forkL.position.set(-0.075, 0.23, 0.05);
+    forkL.rotation.z = 0.48;
+    const forkR = forkL.clone();
+    forkR.position.x = 0.075;
+    forkR.rotation.z = -0.48;
+    const bandMat = new THREE.MeshStandardMaterial({ color: '#ef4444', roughness: 0.4 });
+    const band = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.022, 0.022), bandMat);
+    band.position.set(0, 0.31, 0.03);
+    g.add(stem, forkL, forkR, band);
+  });
+
+  // 8. Pistola de Choque Cartoon (Cano estilizado com ponta neon)
+  addWeaponProp('pistola', (g) => {
+    const metalMat = new THREE.MeshStandardMaterial({ color: '#1e293b', metalness: 0.72, roughness: 0.3 });
+    const grip = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.2, 0.1), metalMat);
+    grip.position.set(0, 0.02, 0.03);
+    grip.rotation.x = 0.22;
+    const slide = new THREE.Mesh(
+      new THREE.BoxGeometry(0.085, 0.11, 0.38),
+      new THREE.MeshStandardMaterial({ color: '#334155', metalness: 0.8, roughness: 0.25 })
+    );
+    slide.position.set(0, 0.13, 0.16);
+    slide.castShadow = true;
+    const muzzle = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.032, 0.032, 0.09, 10),
+      new THREE.MeshStandardMaterial({
+        color: '#facc15',
+        emissive: '#f59e0b',
+        emissiveIntensity: 0.7,
+        roughness: 0.2,
+      })
+    );
+    muzzle.rotation.x = Math.PI / 2;
+    muzzle.position.set(0, 0.13, 0.37);
+    g.add(grip, slide, muzzle);
+  });
+
+  // 9. Bomba de São João (Esfera preta + colar dourado + pavio aceso!)
+  addWeaponProp('bomba', (g) => {
+    const sphere = new THREE.Mesh(
+      new THREE.SphereGeometry(0.145, 14, 12),
+      new THREE.MeshStandardMaterial({ color: '#0f172a', metalness: 0.55, roughness: 0.32 })
+    );
+    sphere.position.set(0, 0.14, 0.1);
+    sphere.castShadow = true;
+    const collar = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.055, 0.065, 0.06, 10),
+      new THREE.MeshStandardMaterial({ color: '#f59e0b', metalness: 0.75, roughness: 0.28 })
+    );
+    collar.position.set(0, 0.28, 0.1);
+    const fuse = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.014, 0.014, 0.12, 6),
+      new THREE.MeshStandardMaterial({ color: '#fde68a', roughness: 0.9 })
+    );
+    fuse.position.set(0.03, 0.35, 0.1);
+    fuse.rotation.z = -0.35;
+    const spark = new THREE.Mesh(
+      new THREE.OctahedronGeometry(0.045, 0),
+      new THREE.MeshBasicMaterial({ color: '#fb923c' })
+    );
+    spark.position.set(0.06, 0.41, 0.1);
+    g.add(sphere, collar, fuse, spark);
+  });
+
+  // Orbiting Golden Dizzy Stars above Head (shown when drunk OR knocked out!)
   const dizzyStars = new THREE.Group();
   dizzyStars.position.set(0, 0.64, 0);
   const starMat = new THREE.MeshBasicMaterial({ color: '#facc15' });
@@ -1441,6 +1675,16 @@ export function createAvatarMesh(config: AvatarConfig, hasRewardAura = false): T
   }
   dizzyStars.visible = false;
   headGroup.add(dizzyStars);
+
+  // Cute Floating Golden KO Halo (visible when avatar dies / waiting 10s respawn!)
+  const koHalo = new THREE.Mesh(
+    new THREE.TorusGeometry(0.32, 0.045, 10, 24),
+    new THREE.MeshBasicMaterial({ color: '#fde047' })
+  );
+  koHalo.rotation.x = Math.PI / 2;
+  koHalo.position.set(0, 1.35, 0);
+  koHalo.visible = false;
+  root.add(koHalo);
 
   bodyRoot.add(rightArmPivot);
 
@@ -1502,7 +1746,9 @@ export function createAvatarMesh(config: AvatarConfig, hasRewardAura = false): T
     rightLeg: rightLegPivot,
     drink: drinkGroup,
     consumableProps,
+    weaponProps,
     dizzyStars,
+    koHalo,
     aura: auraMesh,
     contactShadow,
     faceRig,
@@ -1536,15 +1782,17 @@ function applyFaceExpression(rig: AvatarFaceRig, emote: EmoteId, defaultWink: bo
   } else if (emote === 'sad' || emote === 'cry') {
     rig.sadEyes.visible = true;
     rig.sadMouth.visible = true;
-  } else if (emote === 'angry') {
+  } else if (emote === 'angry' || emote === 'attack_swing' || emote === 'attack_punch' || emote === 'attack_kick' || emote === 'attack_shoot') {
     rig.angryEyes.visible = true;
-    rig.sadMouth.visible = true;
-  } else if (emote === 'surprised' || emote === 'scared') {
+    rig.openMouth.visible = emote !== 'angry';
+    rig.sadMouth.visible = emote === 'angry';
+  } else if (emote === 'surprised' || emote === 'scared' || emote === 'hit_stun') {
     rig.surprisedEyes.visible = true;
     rig.openMouth.visible = true;
-  } else if (emote === 'sleepy') {
+  } else if (emote === 'sleepy' || emote === 'dead') {
     rig.sleepEyes.visible = true;
-    rig.openMouth.visible = true;
+    rig.sadMouth.visible = emote === 'dead';
+    rig.openMouth.visible = emote !== 'dead';
   } else if (emote === 'cool' || emote === 'piseiro' || emote === 'brega_funk') {
     rig.winkEyes.visible = true;
     rig.smileMouth.visible = true;
@@ -1560,21 +1808,40 @@ export function animateAvatar(mesh: THREE.Group, state: AvatarAnimState, dt: num
   if (!p) return;
 
   const held = state.heldItem && state.heldItem !== 'none' ? state.heldItem : null;
+  const equippedWeapon =
+    !held && state.weapon && state.weapon !== 'none' ? state.weapon : null;
+
   if (p.consumableProps) {
     for (const [key, group] of Object.entries(p.consumableProps)) {
       group.visible = key === held;
     }
   }
-  p.drink.visible = !held && (Boolean(state.hasDrink) || state.emote === 'toast' || state.emote === 'party');
+  if (p.weaponProps) {
+    for (const [key, group] of Object.entries(p.weaponProps)) {
+      group.visible = key === equippedWeapon;
+    }
+  }
+  p.drink.visible =
+    !held &&
+    !equippedWeapon &&
+    (Boolean(state.hasDrink) || state.emote === 'toast' || state.emote === 'party');
   p.contactShadow.visible = !state.isMounted;
 
+  const isDead = Boolean(state.isDead) || state.emote === 'dead';
   const drunkLevel = state.drunkLevel || 0;
   const drunkRatio = Math.max(0, Math.min(1, (drunkLevel - 28) / 72));
   if (p.dizzyStars) {
-    p.dizzyStars.visible = drunkLevel >= 65;
+    p.dizzyStars.visible = isDead || drunkLevel >= 65 || state.emote === 'hit_stun';
     if (p.dizzyStars.visible) {
-      p.dizzyStars.rotation.y = time * 3.8;
+      p.dizzyStars.rotation.y = time * 4.4;
       p.dizzyStars.position.y = 0.64 + Math.sin(time * 4.5) * 0.04;
+    }
+  }
+  if (p.koHalo) {
+    p.koHalo.visible = isDead;
+    if (isDead) {
+      p.koHalo.position.set(0, 1.05 + Math.sin(time * 3.8) * 0.12, -0.35);
+      p.koHalo.rotation.z = time * 2.2;
     }
   }
 
@@ -1583,18 +1850,20 @@ export function animateAvatar(mesh: THREE.Group, state: AvatarAnimState, dt: num
     p.aura.scale.setScalar(1 + Math.sin(time * 4) * 0.08);
   }
 
-  // Drunk facial expression override when idle/walking tipsy
-  const faceEmote: EmoteId =
-    state.emote !== 'none'
-      ? state.emote
-      : drunkLevel >= 80
-      ? 'sleepy'
-      : drunkLevel >= 45
-      ? 'happy'
-      : 'none';
+  // Facial expression override when KO / hit / drunk
+  const faceEmote: EmoteId = isDead
+    ? 'dead'
+    : state.emote !== 'none'
+    ? state.emote
+    : drunkLevel >= 80
+    ? 'sleepy'
+    : drunkLevel >= 45
+    ? 'happy'
+    : 'none';
   applyFaceExpression(p.faceRig, faceEmote, p.defaultWink);
 
   let targetRootY = state.jumpOffset || 0;
+  let targetRootRotX = 0;
   let targetRootRotY = 0;
   let targetRootRotZ = 0;
   let targetHeadY = 1.24;
@@ -1610,7 +1879,19 @@ export function animateAvatar(mesh: THREE.Group, state: AvatarAnimState, dt: num
   let targetLLZ = 0;
   let targetRLZ = 0;
 
-  if (state.isMounted) {
+  if (isDead) {
+    // Dramatic cartoon KO collapse flat on the ground!
+    targetRootY = 0.24;
+    targetRootRotX = -Math.PI / 2;
+    targetRootRotZ = 0.12;
+    targetLA = -0.4;
+    targetRA = -0.3;
+    targetLAZ = 1.05;
+    targetRAZ = -1.05;
+    targetLLZ = -0.35;
+    targetRLZ = 0.35;
+    targetHeadRotZ = 0.28;
+  } else if (state.isMounted) {
     // Riding pose on top of animal mount!
     const bounce = state.isMoving ? Math.abs(Math.sin(time * (state.isSprinting ? 14 : 10))) * 0.08 : Math.sin(time * 2.4) * 0.02;
     targetRootY += bounce;
@@ -1898,8 +2179,64 @@ export function animateAvatar(mesh: THREE.Group, state: AvatarAnimState, dt: num
         targetHeadRotZ = 0.14;
         break;
       }
+      case 'attack_swing': {
+        // Vigorous overhead / diagonal bonk swing with porrete, martelo, taco, peixeira, garrafada!
+        const sw = Math.sin(time * 22);
+        targetRootRotY = sw * 0.62;
+        targetRootRotX = 0.16;
+        targetRA = -1.65 + sw * 1.35;
+        targetRAZ = -0.35 - sw * 0.35;
+        targetLA = -0.6;
+        targetLAZ = 0.55;
+        targetRootY = 0.08 + Math.abs(sw) * 0.08;
+        break;
+      }
+      case 'attack_punch': {
+        // Fast alternating punch / slap flurry!
+        const pBeat = Math.sin(time * 26);
+        targetRootRotY = pBeat * 0.45;
+        targetRA = -1.35 - Math.max(0, pBeat) * 0.65;
+        targetLA = -1.35 + Math.min(0, pBeat) * 0.65;
+        targetRAZ = -0.25;
+        targetLAZ = 0.25;
+        targetRootRotX = 0.14;
+        break;
+      }
+      case 'attack_kick': {
+        // Flying Voadora kick!
+        targetRootY = 0.48;
+        targetRootRotX = -0.58;
+        targetRL = -1.45;
+        targetLL = -0.65;
+        targetLA = -1.1;
+        targetRA = -1.1;
+        targetLAZ = 0.7;
+        targetRAZ = -0.7;
+        break;
+      }
+      case 'attack_shoot': {
+        // Aiming + punchy recoil for pistola / estilingue / chinelo / bomba!
+        const rec = Math.abs(Math.sin(time * 18)) * 0.35;
+        targetRA = -1.52 - rec;
+        targetRAZ = -0.12;
+        targetLA = -0.8;
+        targetRootRotY = -0.25;
+        targetHeadRotY = 0.22;
+        break;
+      }
+      case 'hit_stun': {
+        // Knocked back comic impact recoil!
+        targetRootRotX = -0.34;
+        targetRootRotZ = Math.sin(time * 32) * 0.28;
+        targetLA = -1.4;
+        targetRA = -1.4;
+        targetLAZ = 0.85;
+        targetRAZ = -0.85;
+        targetHeadRotX = -0.35;
+        break;
+      }
       default: {
-        const holdingSomething = Boolean(state.hasDrink || held);
+        const holdingSomething = Boolean(state.hasDrink || held || equippedWeapon);
         if (state.isMoving) {
           const walkSpeed = state.isSprinting ? 14 : 10.5;
           const walk = time * walkSpeed;
@@ -1918,8 +2255,8 @@ export function animateAvatar(mesh: THREE.Group, state: AvatarAnimState, dt: num
     }
   }
 
-  // Dynamic Sertão Wind Effect on Avatar posture & head!
-  const windStr = state.windStrength || 0;
+  // Dynamic Sertão Wind Effect on Avatar posture & head (disabled when KO flat on ground)
+  const windStr = isDead ? 0 : state.windStrength || 0;
   if (windStr > 0.04) {
     const gustPulse = Math.sin(time * 5.2) * 0.04 * windStr;
     targetRootRotZ += (state.windSwayZ || 0) * 0.13 + gustPulse;
@@ -1928,7 +2265,7 @@ export function animateAvatar(mesh: THREE.Group, state: AvatarAnimState, dt: num
   }
 
   // Authentic Drunk Wobble, Stagger & Head Sway!
-  if (drunkRatio > 0.02) {
+  if (!isDead && drunkRatio > 0.02) {
     const wobble = Math.sin(time * 2.7) * drunkRatio;
     const wobble2 = Math.cos(time * 4.1) * drunkRatio;
     targetRootRotZ += wobble * (state.isMoving ? 0.3 : 0.2);
@@ -1942,6 +2279,7 @@ export function animateAvatar(mesh: THREE.Group, state: AvatarAnimState, dt: num
 
   const lerp = Math.min(1, dt * 13);
   p.bodyRoot.position.y += (targetRootY - p.bodyRoot.position.y) * lerp;
+  p.bodyRoot.rotation.x += (targetRootRotX - p.bodyRoot.rotation.x) * lerp;
   p.bodyRoot.rotation.y += (targetRootRotY - p.bodyRoot.rotation.y) * lerp;
   p.bodyRoot.rotation.z += (targetRootRotZ - p.bodyRoot.rotation.z) * lerp;
   p.head.position.y += (targetHeadY - p.head.position.y) * lerp;
@@ -1958,6 +2296,47 @@ export function animateAvatar(mesh: THREE.Group, state: AvatarAnimState, dt: num
   p.rightLeg.rotation.z += (targetRLZ - p.rightLeg.rotation.z) * lerp;
 }
 
+export function createCombatProjectileMesh(weaponId: WeaponId): THREE.Group {
+  const g = new THREE.Group();
+  if (weaponId === 'chinelo') {
+    const sole = new THREE.Mesh(
+      new THREE.BoxGeometry(0.24, 0.06, 0.46),
+      new THREE.MeshStandardMaterial({ color: '#0284c7', roughness: 0.45 })
+    );
+    const strap = new THREE.Mesh(
+      new THREE.BoxGeometry(0.18, 0.08, 0.06),
+      new THREE.MeshStandardMaterial({ color: '#facc15', roughness: 0.4 })
+    );
+    strap.position.set(0, 0.05, 0.05);
+    g.add(sole, strap);
+  } else if (weaponId === 'bomba') {
+    const ball = new THREE.Mesh(
+      new THREE.SphereGeometry(0.2, 12, 10),
+      new THREE.MeshStandardMaterial({ color: '#0f172a', metalness: 0.5, roughness: 0.3 })
+    );
+    const spark = new THREE.Mesh(
+      new THREE.OctahedronGeometry(0.09, 0),
+      new THREE.MeshBasicMaterial({ color: '#fb923c' })
+    );
+    spark.position.y = 0.25;
+    g.add(ball, spark);
+  } else if (weaponId === 'pistola') {
+    const bolt = new THREE.Mesh(
+      new THREE.CapsuleGeometry(0.075, 0.45, 6, 8),
+      new THREE.MeshBasicMaterial({ color: '#fde047' })
+    );
+    bolt.rotation.x = Math.PI / 2;
+    g.add(bolt);
+  } else {
+    const rock = new THREE.Mesh(
+      new THREE.DodecahedronGeometry(0.13, 0),
+      new THREE.MeshStandardMaterial({ color: '#92400e', roughness: 0.9 })
+    );
+    g.add(rock);
+  }
+  return g;
+}
+
 export type ParticleKind =
   | 'confetti'
   | 'heart'
@@ -1970,7 +2349,9 @@ export type ParticleKind =
   | 'firework'
   | 'dust'
   | 'hiccup'
-  | 'toast_glint';
+  | 'toast_glint'
+  | 'hit'
+  | 'explosion';
 
 interface ParticleItem {
   mesh: THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial>;
@@ -2004,11 +2385,13 @@ export class ParticleManager {
       dust: [0xd99b5e, 0xc97b38, 0xe8c391, 0xb86f2d],
       hiccup: [0xf472b6, 0xfde047, 0x38bdf8],
       toast_glint: [0xfef08a, 0xfacc15, 0xf59e0b, 0xffffff, 0xfde68a],
+      hit: [0xef4444, 0xfacc15, 0xffffff, 0xf97316],
+      explosion: [0xef4444, 0xf97316, 0xfacc15, 0xfde047, 0x1e293b],
     };
     const colors = colorMap[type];
 
     for (let i = 0; i < count; i++) {
-      const isFirework = type === 'firework';
+      const isFirework = type === 'firework' || type === 'explosion';
       const isDust = type === 'dust';
       const isToastGlint = type === 'toast_glint';
       const geo = isFirework

@@ -15,6 +15,7 @@ import {
   where,
   type Unsubscribe,
 } from 'firebase/firestore';
+import { VALID_WEAPON_IDS } from '../data/combatData';
 import { DEFAULT_AVATAR, DEFAULT_PROFILE } from '../data/gameData';
 import { db, handleFirestoreError, OperationType } from '../firebase';
 import type {
@@ -25,6 +26,7 @@ import type {
   RemotePlayerState,
   SceneId,
   SocialStatusId,
+  WeaponId,
 } from '../types';
 
 export type InteractionKind =
@@ -34,7 +36,8 @@ export type InteractionKind =
   | 'dance'
   | 'match'
   | 'friend_request'
-  | 'friend_accept';
+  | 'friend_accept'
+  | 'attack';
 
 export interface OnlinePlayerSummary extends RemotePlayerState {
   socialStatus: SocialStatusId;
@@ -72,6 +75,7 @@ export interface FirebaseMultiplayerCallbacks {
     text: string;
     kind: 'chat' | 'toast' | 'dance' | 'icebreaker';
     isLive: boolean;
+    createdAtMs: number;
   }) => void;
   onInteractionReceived: (evt: IncomingInteractionEvent) => void;
   onDmThreadsChanged: (threads: DmThreadSummary[]) => void;
@@ -98,6 +102,7 @@ const VALID_STATUSES: ReadonlySet<string> = new Set<SocialStatusId>([
 const STALE_PLAYER_MS = 95_000;
 const MOVE_THROTTLE_MS = 1000;
 const HEARTBEAT_MS = 25_000;
+export const CHAT_MESSAGE_TTL_MS = 60_000;
 
 export function getDmThreadId(uidA: string, uidB: string): string {
   return uidA < uidB ? `${uidA}_${uidB}` : `${uidB}_${uidA}`;
@@ -109,6 +114,12 @@ export function sanitizeRoom(room: string): SceneId {
 
 export function sanitizeSocialStatus(status: string): SocialStatusId {
   return VALID_STATUSES.has(status) ? (status as SocialStatusId) : 'chat';
+}
+
+export function sanitizeWeapon(weapon: unknown): WeaponId {
+  return typeof weapon === 'string' && VALID_WEAPON_IDS.has(weapon)
+    ? (weapon as WeaponId)
+    : 'none';
 }
 
 function clamp(v: number, min: number, max: number): number {
@@ -227,6 +238,9 @@ export class FirebaseMultiplayerClient {
   private currentRoom: SceneId = 'street';
   private profileName = 'Jogador';
   private socialStatus: SocialStatusId = 'chat';
+  private weapon: WeaponId = 'none';
+  private hp = 100;
+  private isDead = false;
 
   private unsubPlayers: Unsubscribe | null = null;
   private unsubRoomChat: Unsubscribe | null = null;
@@ -237,6 +251,7 @@ export class FirebaseMultiplayerClient {
 
   private lastPlayersDocs: OnlinePlayerSummary[] = [];
   private seenRoomMsgIds = new Set<string>();
+  private roomMsgExpiryTimers = new Map<string, number>();
   private roomChatInitialLoaded = false;
   private handledInteractionIds = new Set<string>();
   private ensuredRooms = new Set<SceneId>();
@@ -337,6 +352,9 @@ export class FirebaseMultiplayerClient {
           isMoving: false,
           isSprinting: false,
           socialStatus: this.socialStatus,
+          weapon: this.weapon,
+          hp: this.hp,
+          isDead: this.isDead,
           ...pFields,
           avatar: sanitizeAvatarForFirestore(initial.avatar),
           createdAt: serverTimestamp(),
@@ -354,6 +372,9 @@ export class FirebaseMultiplayerClient {
           isMoving: false,
           isSprinting: false,
           socialStatus: this.socialStatus,
+          weapon: this.weapon,
+          hp: this.hp,
+          isDead: this.isDead,
           ...pFields,
           avatar: sanitizeAvatarForFirestore(initial.avatar),
           lastSeenAt: serverTimestamp(),
@@ -448,6 +469,9 @@ export class FirebaseMultiplayerClient {
             hasDrink: Boolean(d.hasDrink),
             isMoving: Boolean(d.isMoving),
             isSprinting: Boolean(d.isSprinting),
+            weapon: sanitizeWeapon(d.weapon),
+            hp: typeof d.hp === 'number' ? clamp(Math.round(d.hp), 0, 100) : 100,
+            isDead: Boolean(d.isDead),
             socialStatus: sanitizeSocialStatus(String(d.socialStatus || 'chat')),
             lastSeenMs: ts,
           });
@@ -461,8 +485,14 @@ export class FirebaseMultiplayerClient {
     );
   }
 
+  private clearRoomMsgTimers(): void {
+    this.roomMsgExpiryTimers.forEach((timerId) => window.clearTimeout(timerId));
+    this.roomMsgExpiryTimers.clear();
+  }
+
   private subscribeRoomChat(roomId: SceneId): void {
     this.unsubRoomChat?.();
+    this.clearRoomMsgTimers();
     this.seenRoomMsgIds.clear();
     this.roomChatInitialLoaded = false;
 
@@ -474,12 +504,34 @@ export class FirebaseMultiplayerClient {
     this.unsubRoomChat = onSnapshot(
       q,
       (snap) => {
+        const now = Date.now();
         const isLive = this.roomChatInitialLoaded;
         const docs = [...snap.docs].reverse();
         docs.forEach((docSnap) => {
+          const d = docSnap.data();
+          const createdAtMs =
+            d.createdAt instanceof Timestamp ? d.createdAt.toMillis() : now;
+          const ageMs = now - createdAtMs;
+
+          // Immediately purge any comment that already passed 1 minute
+          if (ageMs >= CHAT_MESSAGE_TTL_MS) {
+            void deleteDoc(docSnap.ref).catch(() => {});
+            return;
+          }
+
+          // Schedule automatic Firestore deletion once the comment hits 1 minute
+          if (!this.roomMsgExpiryTimers.has(docSnap.id)) {
+            const delayMs = Math.max(500, CHAT_MESSAGE_TTL_MS - ageMs + 400);
+            const timerId = window.setTimeout(() => {
+              this.roomMsgExpiryTimers.delete(docSnap.id);
+              void deleteDoc(docSnap.ref).catch(() => {});
+            }, delayMs);
+            this.roomMsgExpiryTimers.set(docSnap.id, timerId);
+          }
+
           if (this.seenRoomMsgIds.has(docSnap.id)) return;
           this.seenRoomMsgIds.add(docSnap.id);
-          const d = docSnap.data();
+
           const senderId = String(d.senderId || '');
           // Skip our own live echo (already rendered optimistically)
           if (isLive && senderId === this.uid) return;
@@ -490,6 +542,7 @@ export class FirebaseMultiplayerClient {
             text: String(d.text || ''),
             kind: (d.kind as 'chat' | 'toast' | 'dance' | 'icebreaker') || 'chat',
             isLive,
+            createdAtMs,
           });
         });
         this.roomChatInitialLoaded = true;
@@ -552,6 +605,7 @@ export class FirebaseMultiplayerClient {
     this.unsubDmThreads = onSnapshot(
       q,
       (snap) => {
+        const now = Date.now();
         const list: DmThreadSummary[] = [];
         snap.forEach((docSnap) => {
           const d = docSnap.data();
@@ -559,7 +613,8 @@ export class FirebaseMultiplayerClient {
           const otherUid = participants.find((id) => id !== this.uid) || '';
           if (!otherUid) return;
           const updatedAtMs =
-            d.updatedAt instanceof Timestamp ? d.updatedAt.toMillis() : Date.now();
+            d.updatedAt instanceof Timestamp ? d.updatedAt.toMillis() : now;
+          if (now - updatedAtMs >= CHAT_MESSAGE_TTL_MS) return;
           list.push({
             threadId: docSnap.id,
             otherUid,
@@ -584,6 +639,9 @@ export class FirebaseMultiplayerClient {
     rotY: number;
     emote: EmoteId;
     hasDrink: boolean;
+    weapon?: WeaponId;
+    hp?: number;
+    isDead?: boolean;
     isMoving: boolean;
     isSprinting: boolean;
     force?: boolean;
@@ -595,13 +653,37 @@ export class FirebaseMultiplayerClient {
     const srot = normalizeRotY(state.rotY);
     const emote = (String(state.emote || 'none').slice(0, 24) as EmoteId) || 'none';
 
+    let combatChanged = false;
+    if (state.weapon !== undefined) {
+      const nextWeapon = sanitizeWeapon(state.weapon);
+      if (nextWeapon !== this.weapon) {
+        this.weapon = nextWeapon;
+        combatChanged = true;
+      }
+    }
+    if (state.hp !== undefined) {
+      const nextHp = clamp(Math.round(state.hp), 0, 100);
+      if (nextHp !== this.hp) {
+        this.hp = nextHp;
+        combatChanged = true;
+      }
+    }
+    if (state.isDead !== undefined) {
+      const nextDead = Boolean(state.isDead);
+      if (nextDead !== this.isDead) {
+        this.isDead = nextDead;
+        combatChanged = true;
+      }
+    }
+
     const distChanged = Math.hypot(sx - this.lastSentState.x, sz - this.lastSentState.z) > 0.2;
     const rotChanged = Math.abs(srot - this.lastSentState.rotY) > 0.2;
     const flagsChanged =
       emote !== this.lastSentState.emote ||
       state.hasDrink !== this.lastSentState.hasDrink ||
       state.isMoving !== this.lastSentState.isMoving ||
-      state.isSprinting !== this.lastSentState.isSprinting;
+      state.isSprinting !== this.lastSentState.isSprinting ||
+      combatChanged;
 
     if (!state.force && !distChanged && !rotChanged && !flagsChanged) return;
 
@@ -645,8 +727,35 @@ export class FirebaseMultiplayerClient {
       isMoving: next.isMoving,
       isSprinting: next.isSprinting,
       socialStatus: this.socialStatus,
+      weapon: this.weapon,
+      hp: this.hp,
+      isDead: this.isDead,
       lastSeenAt: serverTimestamp(),
     }).catch(() => {});
+  }
+
+  sendCombatState(state: {
+    weapon?: WeaponId;
+    hp?: number;
+    isDead?: boolean;
+    emote?: EmoteId;
+  }): void {
+    if (state.weapon !== undefined) this.weapon = sanitizeWeapon(state.weapon);
+    if (state.hp !== undefined) this.hp = clamp(Math.round(state.hp), 0, 100);
+    if (state.isDead !== undefined) this.isDead = Boolean(state.isDead);
+    if (this.disconnected || !this.playerDocReady) return;
+
+    this.lastWriteAt = performance.now();
+    const patch: Record<string, unknown> = {
+      weapon: this.weapon,
+      hp: this.hp,
+      isDead: this.isDead,
+      lastSeenAt: serverTimestamp(),
+    };
+    if (state.emote !== undefined) {
+      patch.emote = String(state.emote).slice(0, 24) || 'none';
+    }
+    void updateDoc(doc(db, 'players', this.uid), patch).catch(() => {});
   }
 
   async sendRoomChange(room: SceneId, x: number, z: number): Promise<void> {
@@ -765,12 +874,34 @@ export class FirebaseMultiplayerClient {
       orderBy('createdAt', 'asc'),
       limit(50)
     );
-    return onSnapshot(
+    const dmExpiryTimers = new Map<string, number>();
+
+    const unsub = onSnapshot(
       q,
       (snap) => {
+        const now = Date.now();
         const list: PrivateMessage[] = [];
         snap.forEach((docSnap) => {
           const d = docSnap.data();
+          const createdAtMs =
+            d.createdAt instanceof Timestamp ? d.createdAt.toMillis() : now;
+          const ageMs = now - createdAtMs;
+
+          // Delete expired DM comments immediately and keep them out of the feed
+          if (ageMs >= CHAT_MESSAGE_TTL_MS) {
+            void deleteDoc(docSnap.ref).catch(() => {});
+            return;
+          }
+
+          if (!dmExpiryTimers.has(docSnap.id)) {
+            const delayMs = Math.max(500, CHAT_MESSAGE_TTL_MS - ageMs + 400);
+            const timerId = window.setTimeout(() => {
+              dmExpiryTimers.delete(docSnap.id);
+              void deleteDoc(docSnap.ref).catch(() => {});
+            }, delayMs);
+            dmExpiryTimers.set(docSnap.id, timerId);
+          }
+
           const senderId = String(d.senderId || '');
           list.push({
             id: docSnap.id,
@@ -785,6 +916,7 @@ export class FirebaseMultiplayerClient {
             imageUrl: typeof d.imageUrl === 'string' && d.imageUrl ? d.imageUrl : undefined,
             viewOnce: Boolean(d.viewOnce),
             viewed: Boolean(d.viewed),
+            createdAtMs,
           });
         });
         onMessages(list);
@@ -798,6 +930,12 @@ export class FirebaseMultiplayerClient {
         handleFirestoreError(error, OperationType.LIST, `dmThreads/${threadId}/messages`);
       }
     );
+
+    return () => {
+      dmExpiryTimers.forEach((timerId) => window.clearTimeout(timerId));
+      dmExpiryTimers.clear();
+      unsub();
+    };
   }
 
   async sendDmMessage(
@@ -914,6 +1052,7 @@ export class FirebaseMultiplayerClient {
       window.clearTimeout(this.flushMoveTimer);
       this.flushMoveTimer = null;
     }
+    this.clearRoomMsgTimers();
     this.unsubPlayers?.();
     this.unsubPlayers = null;
     this.unsubRoomChat?.();

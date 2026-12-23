@@ -16,6 +16,9 @@
         "isMoving": { "type": "boolean" },
         "isSprinting": { "type": "boolean" },
         "socialStatus": { "type": "string", "enum": ["chat", "drinks", "dance", "flirt", "chill"] },
+        "weapon": { "type": "string", "maxLength": 24 },
+        "hp": { "type": "number" },
+        "isDead": { "type": "boolean" },
         "name": { "type": "string", "minLength": 1, "maxLength": 24 },
         "identity": { "type": "string", "maxLength": 32 },
         "pronouns": { "type": "string", "maxLength": 20 },
@@ -66,7 +69,7 @@
         "fromId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "fromName": { "type": "string", "minLength": 1, "maxLength": 24 },
         "toId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
-        "kind": { "type": "string", "enum": ["poke", "hug", "drink", "dance", "match", "friend_request", "friend_accept"] },
+        "kind": { "type": "string", "enum": ["poke", "hug", "drink", "dance", "match", "friend_request", "friend_accept", "attack"] },
         "payload": { "type": "string", "maxLength": 64 },
         "room": { "type": "string", "enum": ["street", "estacao", "bar", "partage", "balada", "cafe"] },
         "createdAt": { "type": "string", "format": "date-time" }

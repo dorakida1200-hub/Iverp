@@ -40,6 +40,15 @@ import {
   type BotecoItemDef,
 } from './data/botecoData';
 import {
+  COMBAT_ARSENAL,
+  COMBAT_MAP,
+  MAX_PLAYER_HP,
+  RESPAWN_SECONDS,
+  type CombatAttackId,
+  type CombatSfxKind,
+  type CombatWeaponDef,
+} from './data/combatData';
+import {
   DANCES,
   DEFAULT_AVATAR,
   DEFAULT_PROFILE,
@@ -53,6 +62,7 @@ import {
 } from './data/gameData';
 import { getOrCreateGuestPlayerId } from './firebase';
 import {
+  CHAT_MESSAGE_TTL_MS,
   FirebaseMultiplayerClient,
   type DmThreadSummary,
   type OnlinePlayerSummary,
@@ -62,6 +72,7 @@ import {
   animateAvatar,
   applyStudioEnvironment,
   createAvatarMesh,
+  createCombatProjectileMesh,
   disposeObject3D,
   isSoftwareGl,
   ParticleManager,
@@ -98,6 +109,7 @@ import type {
   SeasonalEventState,
   SocialStatusId,
   VenueDef,
+  WeaponId,
   WeatherId,
 } from './types';
 
@@ -216,6 +228,17 @@ interface EngineState {
   socialStatusEmoji: string;
   maxAnisotropy: number;
   dustTimer: number;
+  equippedWeapon: WeaponId;
+  hp: number;
+  isDead: boolean;
+  knockbackVel: THREE.Vector3;
+  projectiles: Array<{
+    mesh: THREE.Group;
+    vel: THREE.Vector3;
+    life: number;
+    weaponId: WeaponId;
+    isBomb: boolean;
+  }>;
 }
 
 const QUICK_REACTIONS: Array<{
@@ -261,12 +284,29 @@ export default function App() {
   // Clean Social HUD Panels
   const [showMapMenu, setShowMapMenu] = useState(false);
   const [mapTab, setMapTab] = useState<'towns' | 'venues'>('towns');
-  const [dockTab, setDockTab] = useState<'boteco' | 'express' | 'mounts' | 'people'>('boteco');
+  const [dockTab, setDockTab] = useState<'boteco' | 'treta' | 'express' | 'mounts' | 'people'>(
+    'boteco'
+  );
+  const [combatSubTab, setCombatSubTab] = useState<'arma' | 'distancia' | 'golpe'>('arma');
   const [expressSubTab, setExpressSubTab] = useState<'dances' | 'emotions'>('dances');
   const [botecoSubTab, setBotecoSubTab] = useState<'drinks' | 'foods'>('drinks');
   const [dockOpen, setDockOpen] = useState(false);
   const [showKeyboardHelp, setShowKeyboardHelp] = useState(false);
   const [cinemaMode, setCinemaMode] = useState(false);
+
+  // Cartoon Brawl / Treta State (Weapons, HP, KO & 10-Second Auto-Respawn)
+  const [selectedAttackId, setSelectedAttackId] = useState<CombatAttackId>('porrete');
+  const [equippedWeapon, setEquippedWeapon] = useState<WeaponId>('porrete');
+  const [playerHp, setPlayerHp] = useState<number>(MAX_PLAYER_HP);
+  const [isDead, setIsDead] = useState<boolean>(false);
+  const [respawnCountdown, setRespawnCountdown] = useState<number>(0);
+  const [koInfo, setKoInfo] = useState<{
+    killerName: string;
+    weaponEmoji: string;
+    weaponLabel: string;
+  } | null>(null);
+  const [hitFlash, setHitFlash] = useState<boolean>(false);
+  const [combatBanner, setCombatBanner] = useState<string | null>(null);
 
   // Social Status & Chat Hub (Protagonist!)
   const [socialStatus, setSocialStatus] = useState<SocialStatusId>(
@@ -281,13 +321,14 @@ export default function App() {
   const [guestUid] = useState<string>(() => getOrCreateGuestPlayerId());
   const [copiedInvite, setCopiedInvite] = useState(false);
 
-  const [chatLogs, setChatLogs] = useState<Record<SceneId, ChatMessage[]>>({
+  const [chatLogs, setChatLogs] = useState<Record<SceneId, ChatMessage[]>>(() => ({
     street: [
       {
         id: 1,
         sender: 'Moscool',
-        text: 'Bem-vindo ao Moscool Ao Vivo! Apenas pessoas reais conectadas — aperte [Enter] para conversar ou clique em alguém para interagir!',
+        text: 'Bem-vindo ao Moscool Ao Vivo! Apenas pessoas reais conectadas — cada comentário do chat é apagado automaticamente após 1 minuto!',
         system: true,
+        createdAtMs: Date.now(),
       },
     ],
     estacao: [],
@@ -295,7 +336,7 @@ export default function App() {
     partage: [],
     balada: [],
     cafe: [],
-  });
+  }));
   const [bubbles, setBubbles] = useState<BubbleData[]>([]);
   const [selectedNpc, setSelectedNpc] = useState<NpcTemplate | null>(null);
   const [activePrivateNpc, setActivePrivateNpc] = useState<NpcTemplate | null>(null);
@@ -334,6 +375,11 @@ export default function App() {
   const lastCachacaSipAtRef = useRef<number>(0);
   const lastThreadUpdatedRef = useRef<Record<string, number>>({});
   const activePrivateIdRef = useRef<string | null>(null);
+  const lastAttackAtRef = useRef<number>(0);
+  const respawnShieldUntilRef = useRef<number>(0);
+  const respawnIntervalRef = useRef<number | null>(null);
+  const hitFlashTimerRef = useRef<number | null>(null);
+  const combatBannerTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
     activePrivateIdRef.current = activePrivateNpc?.id || null;
@@ -416,6 +462,11 @@ export default function App() {
     socialStatusEmoji: '💬',
     maxAnisotropy: 4,
     dustTimer: 0,
+    equippedWeapon: 'porrete',
+    hp: MAX_PLAYER_HP,
+    isDead: false,
+    knockbackVel: new THREE.Vector3(),
+    projectiles: [],
   });
 
   const currentVenue = useMemo(
@@ -472,17 +523,63 @@ export default function App() {
   }, []);
 
   const addChatMessage = useCallback(
-    (roomId: SceneId, sender: string, text: string, system = false) => {
+    (roomId: SceneId, sender: string, text: string, system = false, createdAtMs = Date.now()) => {
+      if (Date.now() - createdAtMs >= CHAT_MESSAGE_TTL_MS) return;
       setChatLogs((prev) => ({
         ...prev,
         [roomId]: [
           ...(prev[roomId] || []).slice(-45),
-          { id: Date.now() + Math.random(), sender, text, system },
+          { id: Date.now() + Math.random(), sender, text, system, createdAtMs },
         ],
       }));
     },
     []
   );
+
+  // Auto-delete every comment across ALL public room chats & private chats after 1 minute
+  useEffect(() => {
+    if (screen !== 'world') return;
+    const timer = window.setInterval(() => {
+      const now = Date.now();
+
+      setChatLogs((prev) => {
+        let changed = false;
+        const next = { ...prev };
+        (Object.keys(prev) as SceneId[]).forEach((roomKey) => {
+          const list = prev[roomKey];
+          if (!list || list.length === 0) return;
+          const filtered = list.filter((m) => now - m.createdAtMs < CHAT_MESSAGE_TTL_MS);
+          if (filtered.length !== list.length) {
+            next[roomKey] = filtered;
+            changed = true;
+          }
+        });
+        return changed ? next : prev;
+      });
+
+      setPrivateChats((prev) => {
+        let changed = false;
+        const next: Record<string, PrivateMessage[]> = {};
+        Object.keys(prev).forEach((key) => {
+          const list = prev[key];
+          const filtered = list.filter(
+            (m) => !m.createdAtMs || now - m.createdAtMs < CHAT_MESSAGE_TTL_MS
+          );
+          if (filtered.length !== list.length) changed = true;
+          next[key] = filtered;
+        });
+        return changed ? next : prev;
+      });
+
+      setDmThreads((prev) => {
+        if (prev.length === 0) return prev;
+        const filtered = prev.filter((t) => now - t.updatedAtMs < CHAT_MESSAGE_TTL_MS);
+        return filtered.length !== prev.length ? filtered : prev;
+      });
+    }, 1000);
+
+    return () => window.clearInterval(timer);
+  }, [screen]);
 
   const selectMount = useCallback((mountId: MountId) => {
     const def = MOUNTS.find((m) => m.id === mountId);
@@ -506,6 +603,289 @@ export default function App() {
       eng.particles.spawnBurst(eng.petPos, 'heart', 10);
     }
   }, []);
+
+  // =========================================================================
+  // TRETA / COMBATE CARTOON (PORRETES, ARMAS, GOLPES, NOCAUTE & RESPAWN 10s)
+  // =========================================================================
+  const playCombatSfx = useCallback((sfx: CombatSfxKind) => {
+    if (sfx === 'bonk') soundscape.playBonkSfx();
+    else if (sfx === 'slap') soundscape.playSlapSfx();
+    else if (sfx === 'slash') soundscape.playSlashSfx();
+    else if (sfx === 'shot') soundscape.playShotSfx();
+    else if (sfx === 'explosion') soundscape.playExplosionSfx();
+  }, []);
+
+  const showCombatToast = useCallback((msg: string) => {
+    setCombatBanner(msg);
+    if (combatBannerTimerRef.current) window.clearTimeout(combatBannerTimerRef.current);
+    combatBannerTimerRef.current = window.setTimeout(() => {
+      setCombatBanner(null);
+    }, 2800);
+  }, []);
+
+  const triggerRespawnSequence = useCallback(
+    (killerName: string, weaponDef: CombatWeaponDef) => {
+      const eng = engineRef.current;
+      if (eng.isDead) return;
+      eng.isDead = true;
+      eng.hp = 0;
+      eng.targetPos = null;
+      eng.keys = {};
+      if (eng.clickMarker) eng.clickMarker.visible = false;
+
+      setIsDead(true);
+      setPlayerHp(0);
+      setPlayerEmote('dead');
+      setRespawnCountdown(RESPAWN_SECONDS);
+      setKoInfo({
+        killerName,
+        weaponEmoji: weaponDef.emoji,
+        weaponLabel: weaponDef.shortLabel,
+      });
+
+      soundscape.playKoSfx();
+      eng.particles?.spawnBurst(eng.playerPos, 'explosion', 28);
+      eng.particles?.spawnBurst(eng.playerPos, 'hit', 18);
+      eng.playerSpeech = { text: '💀 Morri! Voltando em 10s...', timer: RESPAWN_SECONDS };
+
+      void mpRef.current?.sendCombatState({
+        hp: 0,
+        isDead: true,
+        emote: 'dead',
+      });
+      void mpRef.current?.sendChat(
+        `💀 Foi nocauteado por ${killerName} (${weaponDef.emoji} ${weaponDef.shortLabel})! Volta à vida em ${RESPAWN_SECONDS}s...`,
+        'chat'
+      );
+
+      if (respawnIntervalRef.current) window.clearInterval(respawnIntervalRef.current);
+      let secsLeft = RESPAWN_SECONDS;
+      respawnIntervalRef.current = window.setInterval(() => {
+        secsLeft -= 1;
+        setRespawnCountdown(Math.max(0, secsLeft));
+        if (secsLeft <= 0) {
+          if (respawnIntervalRef.current) {
+            window.clearInterval(respawnIntervalRef.current);
+            respawnIntervalRef.current = null;
+          }
+          eng.isDead = false;
+          eng.hp = MAX_PLAYER_HP;
+          eng.knockbackVel.set(0, 0, 0);
+          respawnShieldUntilRef.current = Date.now() + 2500;
+          setIsDead(false);
+          setPlayerHp(MAX_PLAYER_HP);
+          setKoInfo(null);
+          setPlayerEmote('none');
+
+          soundscape.playRespawnSfx();
+          eng.particles?.spawnBurst(eng.playerPos, 'confetti', 26);
+          eng.particles?.spawnBurst(eng.playerPos, 'sparkle', 20);
+          eng.playerSpeech = { text: '⚡ Voltei à vida! Bora pra treta! 😎', timer: 3.4 };
+          addChatMessage(
+            currentSceneIdRef.current,
+            'Treta',
+            '⚡ Você voltou à vida com 100% de HP!',
+            true
+          );
+          void mpRef.current?.sendCombatState({
+            hp: MAX_PLAYER_HP,
+            isDead: false,
+            emote: 'none',
+          });
+        }
+      }, 1000);
+    },
+    [addChatMessage]
+  );
+
+  useEffect(() => {
+    return () => {
+      if (respawnIntervalRef.current) window.clearInterval(respawnIntervalRef.current);
+      if (hitFlashTimerRef.current) window.clearTimeout(hitFlashTimerRef.current);
+      if (combatBannerTimerRef.current) window.clearTimeout(combatBannerTimerRef.current);
+    };
+  }, []);
+
+  const selectCombatAttack = useCallback((attackId: CombatAttackId) => {
+    const def = COMBAT_MAP[attackId];
+    if (!def) return;
+    setSelectedAttackId(attackId);
+    setEquippedWeapon(def.equipWeapon);
+    const eng = engineRef.current;
+    eng.equippedWeapon = def.equipWeapon;
+    if (def.equipWeapon !== 'none') {
+      eng.heldItem = 'none';
+      setHeldItem('none');
+      setHasDrink(false);
+    }
+    eng.playerSpeech = {
+      text: `${def.emoji} Equipei ${def.shortLabel}!`,
+      timer: 2.2,
+    };
+    void mpRef.current?.sendCombatState({ weapon: def.equipWeapon });
+  }, []);
+
+  const disarmWeapon = useCallback(() => {
+    setSelectedAttackId('soco');
+    setEquippedWeapon('none');
+    engineRef.current.equippedWeapon = 'none';
+    engineRef.current.playerSpeech = { text: '✋ Mãos livres!', timer: 2.0 };
+    void mpRef.current?.sendCombatState({ weapon: 'none' });
+  }, []);
+
+  const performAttack = useCallback(
+    (attackOverride?: CombatAttackId, forcedTargetId?: string) => {
+      const eng = engineRef.current;
+      if (eng.isDead) {
+        showCombatToast(`💀 Nocauteado! Voltando à vida em ${respawnCountdown}s...`);
+        return;
+      }
+
+      const attackId = attackOverride || selectedAttackId;
+      const def = COMBAT_MAP[attackId] || COMBAT_MAP.porrete;
+      const now = Date.now();
+      if (now - lastAttackAtRef.current < def.cooldownMs) return;
+      lastAttackAtRef.current = now;
+
+      if (attackOverride && attackOverride !== selectedAttackId) {
+        setSelectedAttackId(attackOverride);
+      }
+      if (eng.equippedWeapon !== def.equipWeapon) {
+        eng.equippedWeapon = def.equipWeapon;
+        setEquippedWeapon(def.equipWeapon);
+      }
+      if (def.equipWeapon !== 'none') {
+        eng.heldItem = 'none';
+        setHeldItem('none');
+        setHasDrink(false);
+      }
+
+      // Face forced target if attacking from Social Card
+      const forcedRp = forcedTargetId ? eng.remotePlayers.get(forcedTargetId) : undefined;
+      if (forcedRp) {
+        const tdx = forcedRp.pos.x - eng.playerPos.x;
+        const tdz = forcedRp.pos.z - eng.playerPos.z;
+        if (Math.hypot(tdx, tdz) > 0.05) {
+          eng.playerRotY = Math.atan2(tdx, tdz);
+        }
+      }
+
+      const fwdX = Math.sin(eng.playerRotY);
+      const fwdZ = Math.cos(eng.playerRotY);
+
+      // Trigger crisp attack animation & sound
+      setPlayerEmote(def.emote);
+      if (emoteTimeoutRef.current) window.clearTimeout(emoteTimeoutRef.current);
+      emoteTimeoutRef.current = window.setTimeout(() => {
+        setPlayerEmote((cur) => (cur === def.emote ? 'none' : cur));
+      }, 460);
+
+      playCombatSfx(def.sfx);
+      void mpRef.current?.sendCombatState({
+        weapon: def.equipWeapon,
+        emote: def.emote,
+      });
+
+      // Flying kick lunge
+      if (def.id === 'voadora') {
+        if (eng.jumpY <= 0.05) eng.jumpVel = 4.6;
+        eng.knockbackVel.x += fwdX * 4.5;
+        eng.knockbackVel.z += fwdZ * 4.5;
+      }
+
+      // Spawn 3D flying projectile for ranged weapons (chinelo, estilingue, pistola, bomba)
+      if (def.isRanged && eng.scene) {
+        const projMesh = createCombatProjectileMesh(def.equipWeapon);
+        const startY = (eng.mountMesh ? 1.0 : 0) + 1.15 + eng.jumpY;
+        projMesh.position.set(
+          eng.playerPos.x + fwdX * 0.65,
+          startY,
+          eng.playerPos.z + fwdZ * 0.65
+        );
+        projMesh.rotation.y = eng.playerRotY;
+        eng.scene.add(projMesh);
+        const speed = def.projectileSpeed || 20;
+        const isBomb = def.id === 'bomba';
+        eng.projectiles.push({
+          mesh: projMesh,
+          vel: new THREE.Vector3(fwdX * speed, isBomb ? 5.6 : 0.4, fwdZ * speed),
+          life: Math.min(1.1, def.range / speed + 0.15),
+          weaponId: def.equipWeapon,
+          isBomb,
+        });
+      }
+
+      // Hit detection against all alive real players in the room
+      const hitTargets: RemotePlayerRuntime[] = [];
+      if (forcedRp && !forcedRp.isDead) {
+        const d = forcedRp.pos.distanceTo(eng.playerPos);
+        if (d <= Math.max(def.range + 2.5, 18)) {
+          hitTargets.push(forcedRp);
+        }
+      } else {
+        const bombImpactX = eng.playerPos.x + fwdX * Math.min(def.range * 0.72, 8.5);
+        const bombImpactZ = eng.playerPos.z + fwdZ * Math.min(def.range * 0.72, 8.5);
+
+        eng.remotePlayers.forEach((rp) => {
+          if (rp.isDead) return;
+          const dx = rp.pos.x - eng.playerPos.x;
+          const dz = rp.pos.z - eng.playerPos.z;
+          const dist = Math.hypot(dx, dz);
+
+          if (def.aoeRadius) {
+            const distToBlast = Math.hypot(rp.pos.x - bombImpactX, rp.pos.z - bombImpactZ);
+            if (dist <= def.range + 1.5 && (distToBlast <= def.aoeRadius || dist <= def.aoeRadius)) {
+              hitTargets.push(rp);
+            }
+          } else if (dist <= def.range + 0.6) {
+            if (dist < 2.0) {
+              hitTargets.push(rp);
+            } else {
+              const dot = (dx * fwdX + dz * fwdZ) / dist;
+              const minDot = def.isRanged ? 0.72 : 0.15;
+              if (dot >= minDot) hitTargets.push(rp);
+            }
+          }
+        });
+      }
+
+      if (hitTargets.length > 0) {
+        hitTargets.forEach((rp) => {
+          const dx = rp.pos.x - eng.playerPos.x;
+          const dz = rp.pos.z - eng.playerPos.z;
+          const dist = Math.hypot(dx, dz) || 1;
+          const kbX = (dx / dist) * def.knockback;
+          const kbZ = (dz / dist) * def.knockback;
+          const payload = `${def.id}:${def.damage}:${kbX.toFixed(2)}:${kbZ.toFixed(2)}`;
+          void mpRef.current?.sendInteraction(rp.id, 'attack', payload);
+
+          eng.particles?.spawnBurst(rp.pos, def.aoeRadius ? 'explosion' : 'hit', def.aoeRadius ? 26 : 16);
+          addChatMessage(
+            currentSceneIdRef.current,
+            'Treta',
+            `${def.emoji} Você ${def.hitVerb} ${rp.profile.name} (-${def.damage} HP)!`,
+            true
+          );
+        });
+        const first = hitTargets[0];
+        const hitText =
+          hitTargets.length === 1
+            ? `${def.emoji} Acertou ${first.profile.name} (-${def.damage} HP)!`
+            : `${def.emoji} Acertou ${hitTargets.length} jogadores (-${def.damage} HP)!`;
+        showCombatToast(hitText);
+        eng.playerSpeech = { text: `${def.emoji} TOMA! (-${def.damage})`, timer: 2.2 };
+      } else {
+        // Fun local swing/blast effect even when practicing solo
+        const fxPos = new THREE.Vector3(
+          eng.playerPos.x + fwdX * (def.isRanged ? 2.4 : 1.5),
+          0.9,
+          eng.playerPos.z + fwdZ * (def.isRanged ? 2.4 : 1.5)
+        );
+        eng.particles?.spawnBurst(fxPos, def.aoeRadius ? 'explosion' : 'hit', def.aoeRadius ? 18 : 8);
+      }
+    },
+    [addChatMessage, playCombatSfx, respawnCountdown, selectedAttackId, showCombatToast]
+  );
 
   // =========================================================================
   // BOTECO: COMER & BEBER (YPIÓCA, PITÚ, 51, CAFÉ, COMIDAS) + BRINDE COLETIVO
@@ -711,6 +1091,9 @@ export default function App() {
         existing.targetRotY = rp.rotY || 0;
         existing.emote = rp.emote || 'none';
         existing.hasDrink = Boolean(rp.hasDrink);
+        existing.weapon = rp.weapon || 'none';
+        existing.hp = typeof rp.hp === 'number' ? rp.hp : MAX_PLAYER_HP;
+        existing.isDead = Boolean(rp.isDead);
         existing.isMoving = Boolean(rp.isMoving);
         existing.isSprinting = Boolean(rp.isSprinting);
         syncRemotePeopleList();
@@ -766,6 +1149,9 @@ export default function App() {
         targetRotY: rp.rotY || 0,
         emote: rp.emote || 'none',
         hasDrink: Boolean(rp.hasDrink),
+        weapon: rp.weapon || 'none',
+        hp: typeof rp.hp === 'number' ? rp.hp : MAX_PLAYER_HP,
+        isDead: Boolean(rp.isDead),
         isMoving: Boolean(rp.isMoving),
         isSprinting: Boolean(rp.isSprinting),
         speechText: existing?.speechText || '',
@@ -1163,10 +1549,12 @@ export default function App() {
 
       if (k === ' ') {
         e.preventDefault();
-        if (eng.jumpY <= 0.01) {
+        if (!eng.isDead && eng.jumpY <= 0.01) {
           eng.jumpVel = 6.2;
           soundscape.playJumpSfx();
         }
+      } else if (k === 'f') {
+        window.dispatchEvent(new CustomEvent('moscool-attack'));
       } else if (k === 'e') {
         window.dispatchEvent(new CustomEvent('moscool-press-e'));
       } else if (k === 'm') {
@@ -1387,19 +1775,24 @@ export default function App() {
       // 1. Player Movement (WASD / Arrows / Shift / Space / Joystick / Click-to-move)
       let moveX = 0;
       let moveZ = 0;
-      if (eng.keys['w'] || eng.keys['arrowup']) moveZ -= 1;
-      if (eng.keys['s'] || eng.keys['arrowdown']) moveZ += 1;
-      if (eng.keys['a'] || eng.keys['arrowleft']) moveX -= 1;
-      if (eng.keys['d'] || eng.keys['arrowright']) moveX += 1;
+      if (!eng.isDead) {
+        if (eng.keys['w'] || eng.keys['arrowup']) moveZ -= 1;
+        if (eng.keys['s'] || eng.keys['arrowdown']) moveZ += 1;
+        if (eng.keys['a'] || eng.keys['arrowleft']) moveX -= 1;
+        if (eng.keys['d'] || eng.keys['arrowright']) moveX += 1;
 
-      const jv = joystickVecRef.current;
-      if (Math.hypot(jv.x, jv.y) > 0.1) {
-        moveX += jv.x;
-        moveZ += jv.y;
+        const jv = joystickVecRef.current;
+        if (Math.hypot(jv.x, jv.y) > 0.1) {
+          moveX += jv.x;
+          moveZ += jv.y;
+        }
+      } else {
+        eng.targetPos = null;
+        marker.visible = false;
       }
 
       const isMounted = Boolean(eng.mountMesh);
-      const isSprinting = Boolean(eng.keys['shift']);
+      const isSprinting = !eng.isDead && Boolean(eng.keys['shift']);
       const mountSpeed = isMounted
         ? MOUNTS.find((m) => m.id === eng.activeMount)?.speed ?? 13.5
         : 7.4;
@@ -1411,7 +1804,7 @@ export default function App() {
       let dirX = 0;
       let dirZ = 0;
 
-      if (Math.hypot(moveX, moveZ) > 0.05) {
+      if (!eng.isDead && Math.hypot(moveX, moveZ) > 0.05) {
         eng.targetPos = null;
         marker.visible = false;
         const len = Math.hypot(moveX, moveZ);
@@ -1427,7 +1820,7 @@ export default function App() {
         eng.playerPos.y = 0;
         eng.playerRotY = Math.atan2(dirX, dirZ);
         isMoving = true;
-      } else if (eng.targetPos) {
+      } else if (!eng.isDead && eng.targetPos) {
         const dx = eng.targetPos.x - eng.playerPos.x;
         const dz = eng.targetPos.z - eng.playerPos.z;
         const dist = Math.hypot(dx, dz);
@@ -1445,8 +1838,17 @@ export default function App() {
         }
       }
 
+      // Combat Knockback Physics (smooth impulse decay)
+      if (eng.knockbackVel.lengthSq() > 0.002) {
+        eng.playerPos.x += eng.knockbackVel.x * dt;
+        eng.playerPos.z += eng.knockbackVel.z * dt;
+        const drag = Math.max(0, 1 - dt * 7.5);
+        eng.knockbackVel.multiplyScalar(drag);
+        if (eng.knockbackVel.lengthSq() < 0.01) eng.knockbackVel.set(0, 0, 0);
+      }
+
       // Dynamic Sertão Wind Aerodynamic Drift (gentle tactile gusts on moving avatars & mounts outdoors)
-      if (isOutdoors && wind.strength > 0.18) {
+      if (!eng.isDead && isOutdoors && wind.strength > 0.18) {
         const pushFactor = isMoving ? (isMounted ? 0.85 : 0.65) : wind.strength > 0.68 ? 0.25 : 0;
         if (pushFactor > 0) {
           eng.playerPos.x += wind.x * pushFactor * dt;
@@ -1455,7 +1857,7 @@ export default function App() {
       }
 
       // Real Drunken Stagger Physics (lateral zigzag drift when walking/riding while drunk!)
-      if (drunkNorm > 0.12 && isMoving) {
+      if (!eng.isDead && drunkNorm > 0.12 && isMoving) {
         const swayWave = Math.sin(elapsed * 3.1) * 0.72 + Math.cos(elapsed * 1.7) * 0.28;
         const lateralSpeed = drunkNorm * 2.35 * swayWave;
         // Perpendicular to heading
@@ -1476,13 +1878,49 @@ export default function App() {
         }
       }
 
-      // Broadcast player movement smoothly over WebSocket
+      // 1A. Tick 3D Flying Combat Projectiles (Chinelada, Baladeira, Pistola, Bomba de São João)
+      for (let i = eng.projectiles.length - 1; i >= 0; i--) {
+        const pr = eng.projectiles[i];
+        pr.life -= dt;
+        pr.mesh.position.addScaledVector(pr.vel, dt);
+        if (pr.isBomb) {
+          pr.vel.y -= 15.5 * dt;
+          pr.mesh.rotation.x += dt * 9;
+          pr.mesh.rotation.z += dt * 7;
+        } else if (pr.weaponId === 'chinelo') {
+          pr.mesh.rotation.y += dt * 18;
+          pr.mesh.rotation.x += dt * 10;
+        }
+        const hitGround = pr.mesh.position.y <= 0.18;
+        if (pr.life <= 0 || hitGround) {
+          if (pr.isBomb && eng.particles) {
+            eng.particles.spawnBurst(pr.mesh.position, 'explosion', 28);
+            soundscape.playExplosionSfx();
+          } else if (eng.particles) {
+            eng.particles.spawnBurst(pr.mesh.position, 'hit', 8);
+          }
+          eng.scene?.remove(pr.mesh);
+          disposeObject3D(pr.mesh);
+          eng.projectiles.splice(i, 1);
+        }
+      }
+
+      const activePlayerEmote: EmoteId = eng.isDead
+        ? 'dead'
+        : isMoving && !isMounted
+        ? 'none'
+        : eng.currentEmote || 'none';
+
+      // Broadcast player movement & combat state smoothly over Firestore
       mpRef.current?.sendMove({
         x: eng.playerPos.x,
         z: eng.playerPos.z,
         rotY: eng.playerRotY,
-        emote: isMoving && !isMounted ? 'none' : eng.currentEmote || 'none',
+        emote: activePlayerEmote,
         hasDrink: eng.hasDrink || eng.heldItem !== 'none',
+        weapon: eng.equippedWeapon,
+        hp: eng.hp,
+        isDead: eng.isDead,
         isMoving,
         isSprinting,
       });
@@ -1528,13 +1966,15 @@ export default function App() {
         animateAvatar(
           eng.playerMesh,
           {
-            emote: isMoving && !isMounted ? 'none' : eng.currentEmote || 'none',
+            emote: activePlayerEmote,
             isMoving,
             isSprinting,
             isMounted,
             jumpOffset: 0,
             hasDrink: eng.hasDrink,
             heldItem: eng.heldItem,
+            weapon: eng.equippedWeapon,
+            isDead: eng.isDead,
             drunkLevel: eng.drunkLevel,
             windStrength: wind.strength,
             windSwayX: wind.x,
@@ -1587,11 +2027,13 @@ export default function App() {
           animateAvatar(
             avMesh,
             {
-              emote: rp.emote,
-              isMoving: rp.isMoving,
-              isSprinting: rp.isSprinting,
+              emote: rp.isDead ? 'dead' : rp.emote,
+              isMoving: rp.isDead ? false : rp.isMoving,
+              isSprinting: rp.isDead ? false : rp.isSprinting,
               isMounted: Boolean(rp.mountMesh),
               hasDrink: rp.hasDrink,
+              weapon: rp.weapon,
+              isDead: rp.isDead,
               windStrength: wind.strength,
               windSwayX: wind.x,
               windSwayZ: wind.z,
@@ -1890,7 +2332,9 @@ export default function App() {
           flag: string,
           text: string,
           isPlayer = false,
-          photoUrl?: string
+          photoUrl?: string,
+          hp?: number,
+          dead?: boolean
         ) => {
           if (!isPlayer && pos.distanceTo(eng.playerPos) > 46) return;
           _projectVec.set(pos.x, pos.y + yOffset, pos.z);
@@ -1899,12 +2343,23 @@ export default function App() {
           const sx = (_projectVec.x * 0.5 + 0.5) * cw;
           const sy = (-_projectVec.y * 0.5 + 0.5) * ch;
           if (sx < -120 || sx > cw + 120 || sy < -80 || sy > ch + 80) return;
-          nextBubbles.push({ id, name, flag, text, x: sx, y: sy, isPlayer, photoUrl });
+          nextBubbles.push({
+            id,
+            name,
+            flag,
+            text,
+            x: sx,
+            y: sy,
+            isPlayer,
+            photoUrl,
+            hp,
+            isDead: dead,
+          });
         };
 
         const playerHeadY =
           (isMounted ? MOUNTS.find((m) => m.id === eng.activeMount)?.seatHeight ?? 1.0 : 0) +
-          2.05 +
+          (eng.isDead ? 1.15 : 2.05) +
           eng.jumpY;
 
         const playerBadgeName = `${eng.socialStatusEmoji} ${eng.profileName || 'Você'}${
@@ -1919,10 +2374,12 @@ export default function App() {
           eng.profileFlag,
           eng.playerSpeech.text,
           true,
-          eng.profilePhotoUrl
+          eng.profilePhotoUrl,
+          eng.hp,
+          eng.isDead
         );
         eng.remotePlayers.forEach((rp) => {
-          const rHeadY = (rp.mountMesh ? 1.0 : 0) + 2.08;
+          const rHeadY = (rp.mountMesh ? 1.0 : 0) + (rp.isDead ? 1.15 : 2.08);
           projectHead(
             rp.pos,
             rHeadY,
@@ -1931,7 +2388,9 @@ export default function App() {
             rp.profile.flag,
             rp.speechText,
             false,
-            rp.profile.photoUrl
+            rp.profile.photoUrl,
+            rp.hp,
+            rp.isDead
           );
         });
         setBubbles(nextBubbles);
@@ -2008,6 +2467,7 @@ export default function App() {
       eng.petMesh = null;
       eng.remotePlayers.clear();
       eng.remoteAvatarSignatures.clear();
+      eng.projectiles = [];
     };
     // Initialize once when entering 'world'
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -2112,7 +2572,9 @@ export default function App() {
         addChatMessage(
           currentSceneIdRef.current,
           msg.senderId === myUid ? msg.senderName : `🟢 ${msg.senderName}`,
-          msg.text
+          msg.text,
+          false,
+          msg.createdAtMs
         );
       },
       onInteractionReceived: (evt) => {
@@ -2184,6 +2646,49 @@ export default function App() {
             `🤝 ${evt.fromName} aceitou sua amizade!`,
             true
           );
+        } else if (evt.kind === 'attack') {
+          if (eng.isDead || Date.now() < respawnShieldUntilRef.current) return;
+          const parts = (evt.payload || '').split(':');
+          const attackKey = (parts[0] || 'porrete') as CombatAttackId;
+          const def = COMBAT_MAP[attackKey] || COMBAT_MAP.porrete;
+          const parsedDmg = Number(parts[1]);
+          const dmg =
+            Number.isFinite(parsedDmg) && parsedDmg > 0 ? Math.min(60, parsedDmg) : def.damage;
+          const kbX = Number(parts[2]) || 0;
+          const kbZ = Number(parts[3]) || 0;
+
+          playCombatSfx(def.sfx);
+          eng.particles?.spawnBurst(eng.playerPos, def.aoeRadius ? 'explosion' : 'hit', 22);
+          eng.knockbackVel.x += Math.max(-9, Math.min(9, kbX * 2.1));
+          eng.knockbackVel.z += Math.max(-9, Math.min(9, kbZ * 2.1));
+
+          setHitFlash(true);
+          if (hitFlashTimerRef.current) window.clearTimeout(hitFlashTimerRef.current);
+          hitFlashTimerRef.current = window.setTimeout(() => setHitFlash(false), 260);
+
+          const nextHp = Math.max(0, Math.round(eng.hp - dmg));
+          eng.hp = nextHp;
+          setPlayerHp(nextHp);
+
+          addChatMessage(
+            currentSceneIdRef.current,
+            'Treta',
+            `${def.emoji} ${evt.fromName} ${def.hitVerb} você (-${dmg} HP)!`,
+            true
+          );
+
+          if (nextHp <= 0) {
+            triggerRespawnSequence(evt.fromName, def);
+          } else {
+            setPlayerEmote('hit_stun');
+            if (emoteTimeoutRef.current) window.clearTimeout(emoteTimeoutRef.current);
+            emoteTimeoutRef.current = window.setTimeout(() => {
+              setPlayerEmote((cur) => (cur === 'hit_stun' ? 'none' : cur));
+            }, 520);
+            eng.playerSpeech = { text: `Ai! -${dmg} HP ${def.emoji}`, timer: 2.6 };
+            showCombatToast(`${def.emoji} ${evt.fromName} te acertou! (-${dmg} HP)`);
+            void mpRef.current?.sendCombatState({ hp: nextHp, isDead: false, emote: 'hit_stun' });
+          }
         }
       },
       onDmThreadsChanged: (threads) => {
@@ -2266,18 +2771,23 @@ export default function App() {
     const handleSnapShortcut = () => {
       window.dispatchEvent(new CustomEvent('moscool-do-polaroid'));
     };
+    const handleAttackShortcut = () => {
+      performAttack();
+    };
 
     window.addEventListener('moscool-press-e', handleDoor);
     window.addEventListener('moscool-cycle-mount', handleCycleMount);
     window.addEventListener('moscool-emote', handleQuickEmote);
     window.addEventListener('moscool-snap-photo', handleSnapShortcut);
+    window.addEventListener('moscool-attack', handleAttackShortcut);
     return () => {
       window.removeEventListener('moscool-press-e', handleDoor);
       window.removeEventListener('moscool-cycle-mount', handleCycleMount);
       window.removeEventListener('moscool-emote', handleQuickEmote);
       window.removeEventListener('moscool-snap-photo', handleSnapShortcut);
+      window.removeEventListener('moscool-attack', handleAttackShortcut);
     };
-  }, [nearbyDoor, switchScene, avatarConfig.mount, selectMount, triggerEmote]);
+  }, [nearbyDoor, switchScene, avatarConfig.mount, selectMount, triggerEmote, performAttack]);
 
   // =========================================================================
   // CHAT SUBMISSION (ENTER SENDS + SLURS WHEN DRUNK + BLURS BACK TO WALKING)
@@ -2511,6 +3021,23 @@ export default function App() {
         `🪗 Puxou ${selectedNpc.name} para dançar forró!`
       );
       setSelectedNpc(null);
+    } else if (
+      action === 'attack_porrete' ||
+      action === 'attack_soco' ||
+      action === 'attack_chinelo' ||
+      action === 'attack_bomba'
+    ) {
+      const targetId = selectedNpc.id;
+      const attackId: CombatAttackId =
+        action === 'attack_porrete'
+          ? 'porrete'
+          : action === 'attack_soco'
+          ? 'soco'
+          : action === 'attack_chinelo'
+          ? 'chinelo'
+          : 'bomba';
+      setSelectedNpc(null);
+      performAttack(attackId, targetId);
     }
   };
 
@@ -2779,6 +3306,21 @@ export default function App() {
                     {b.text}
                   </div>
                 )}
+                {b.isDead && (
+                  <div className="mb-1 px-2 py-0.5 rounded-full bg-rose-600/95 text-white text-[10px] font-extrabold shadow-lg border border-rose-300/60">
+                    💀 NOCAUTEADO
+                  </div>
+                )}
+                {!b.isDead && typeof b.hp === 'number' && b.hp < MAX_PLAYER_HP && (
+                  <div className="mb-1 w-16 h-1.5 rounded-full bg-slate-950/85 border border-white/25 overflow-hidden shadow">
+                    <div
+                      className={`h-full transition-all duration-200 ${
+                        b.hp > 50 ? 'bg-emerald-400' : b.hp > 25 ? 'bg-amber-400' : 'bg-rose-500'
+                      }`}
+                      style={{ width: `${Math.max(0, Math.min(100, b.hp))}%` }}
+                    />
+                  </div>
+                )}
                 {b.isPlayer ? (
                   <div className="px-2.5 py-0.5 rounded-full text-[11px] font-bold flex items-center gap-1.5 shadow whitespace-nowrap bg-slate-950/80 border border-cyan-400/50 text-white backdrop-blur-sm">
                     {b.photoUrl && (
@@ -2799,7 +3341,7 @@ export default function App() {
                       if (rp) setSelectedNpc(remoteToCardTemplate(rp));
                     }}
                     className="pointer-events-auto cursor-pointer px-2.5 py-0.5 rounded-full text-[11px] font-semibold flex items-center gap-1.5 shadow whitespace-nowrap bg-slate-950/75 hover:bg-cyan-600 text-slate-100 border border-white/15 backdrop-blur-sm transition"
-                    title="Clique para conversar, abraçar, brindar ou pedir amizade"
+                    title="Clique para conversar, brindar ou tretar"
                   >
                     {b.photoUrl && (
                       <img
@@ -2815,6 +3357,39 @@ export default function App() {
               </div>
             );
           })}
+        </div>
+      )}
+
+      {/* RED HIT FLASH VIGNETTE WHEN TAKING DAMAGE */}
+      {hitFlash && (
+        <div className="fixed inset-0 pointer-events-none z-40 bg-rose-600/30 ring-inset ring-8 ring-rose-500/60 transition-opacity" />
+      )}
+
+      {/* KO / 10-SECOND AUTOMATIC RESPAWN OVERLAY */}
+      {isDead && (
+        <div className="fixed inset-0 pointer-events-none z-30 flex items-center justify-center px-4">
+          <div className="bg-slate-950/88 backdrop-blur-md border-2 border-rose-500/75 rounded-3xl px-6 py-5 text-center shadow-2xl max-w-sm w-full space-y-2.5">
+            <div className="text-4xl animate-bounce">💀</div>
+            <div className="text-xl font-display font-extrabold text-rose-400 tracking-tight">
+              VOCÊ FOI NOCAUTEADO!
+            </div>
+            {koInfo && (
+              <div className="text-xs text-slate-200">
+                Levou {koInfo.weaponEmoji} <strong>{koInfo.weaponLabel}</strong> de{' '}
+                <strong className="text-amber-300">{koInfo.killerName}</strong>
+              </div>
+            )}
+            <div className="text-sm font-bold text-white">
+              Voltando à vida em{' '}
+              <span className="text-amber-300 text-lg font-extrabold">{respawnCountdown}s</span>...
+            </div>
+            <div className="w-full h-2.5 rounded-full bg-white/10 overflow-hidden">
+              <div
+                className="h-full bg-gradient-to-r from-rose-500 via-amber-400 to-emerald-400 transition-all duration-700"
+                style={{ width: `${((RESPAWN_SECONDS - respawnCountdown) / RESPAWN_SECONDS) * 100}%` }}
+              />
+            </div>
+          </div>
         </div>
       )}
 
@@ -2848,6 +3423,13 @@ export default function App() {
                   TIM-TIM! Brinde de {groupToastBanner.drinkLabel} ({groupToastBanner.count} brindando juntos!)
                 </span>
                 <span>✨</span>
+              </div>
+            )}
+
+            {combatBanner && (
+              <div className="pointer-events-auto bg-rose-950/90 backdrop-blur-md border border-rose-400/70 px-4 py-1.5 rounded-2xl flex items-center gap-2 text-xs font-extrabold text-rose-100 shadow-2xl">
+                <span>⚔️</span>
+                <span>{combatBanner}</span>
               </div>
             )}
 
@@ -2941,6 +3523,39 @@ export default function App() {
               >
                 <MapPin size={14} className="text-cyan-400" />
                 <span className="hidden sm:inline">Mapa</span>
+              </button>
+            </div>
+
+            {/* Compact HP & Equipped Weapon Status Bar */}
+            <div className="flex items-center gap-2 w-fit bg-slate-950/65 backdrop-blur-md border border-white/12 px-3 py-1.5 rounded-2xl shadow-lg">
+              <span className="text-xs leading-none">{isDead ? '💀' : '❤️'}</span>
+              <div className="w-20 h-2 rounded-full bg-white/12 overflow-hidden">
+                <div
+                  className={`h-full transition-all duration-200 ${
+                    playerHp > 50
+                      ? 'bg-emerald-400'
+                      : playerHp > 25
+                      ? 'bg-amber-400'
+                      : 'bg-rose-500'
+                  }`}
+                  style={{ width: `${Math.max(0, Math.min(100, playerHp))}%` }}
+                />
+              </div>
+              <span className="text-[11px] font-bold text-white tabular-nums">
+                {isDead ? `Volta em ${respawnCountdown}s` : `${playerHp}/${MAX_PLAYER_HP}`}
+              </span>
+              <span className="text-white/20">•</span>
+              <button
+                type="button"
+                onClick={() => {
+                  setDockTab('treta');
+                  setDockOpen(true);
+                }}
+                className="text-[11px] font-bold text-rose-200 hover:text-white flex items-center gap-1 cursor-pointer"
+                title="Trocar arma ou golpe de treta"
+              >
+                <span>{COMBAT_MAP[selectedAttackId]?.emoji || '🪵'}</span>
+                <span>{COMBAT_MAP[selectedAttackId]?.shortLabel || 'Porrete'}</span>
               </button>
             </div>
 
@@ -3269,6 +3884,12 @@ export default function App() {
                   </div>
 
                   <div className="flex items-center gap-1 relative">
+                    <span
+                      className="px-1.5 py-0.5 rounded-md bg-white/8 text-[10px] font-semibold text-slate-300"
+                      title="Cada comentário é excluído automaticamente após 1 minuto"
+                    >
+                      ⏱️ 1m
+                    </span>
                     <button
                       type="button"
                       onClick={() => setShowStatusPicker((s) => !s)}
@@ -3577,6 +4198,103 @@ export default function App() {
                   </div>
                 )}
 
+                {/* 1B. TRETA: PORRETES, ARMAS À DISTÂNCIA, BOMBA & GOLPES */}
+                {dockTab === 'treta' && (
+                  <div className="space-y-2.5">
+                    <div className="flex items-center justify-between gap-1.5">
+                      <div className="flex items-center gap-1 bg-white/5 p-0.5 rounded-xl">
+                        <button
+                          type="button"
+                          onClick={() => setCombatSubTab('arma')}
+                          className={`px-2 py-1 rounded-lg text-[11px] font-bold cursor-pointer ${
+                            combatSubTab === 'arma'
+                              ? 'bg-rose-500 text-white'
+                              : 'text-slate-300 hover:bg-white/10'
+                          }`}
+                        >
+                          🪵 Armas
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setCombatSubTab('distancia')}
+                          className={`px-2 py-1 rounded-lg text-[11px] font-bold cursor-pointer ${
+                            combatSubTab === 'distancia'
+                              ? 'bg-amber-500 text-slate-950'
+                              : 'text-slate-300 hover:bg-white/10'
+                          }`}
+                        >
+                          💣 Distância
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setCombatSubTab('golpe')}
+                          className={`px-2 py-1 rounded-lg text-[11px] font-bold cursor-pointer ${
+                            combatSubTab === 'golpe'
+                              ? 'bg-orange-500 text-slate-950'
+                              : 'text-slate-300 hover:bg-white/10'
+                          }`}
+                        >
+                          👊 Golpes
+                        </button>
+                      </div>
+                      {equippedWeapon !== 'none' && (
+                        <button
+                          type="button"
+                          onClick={disarmWeapon}
+                          className="px-2 py-1 rounded-lg bg-white/8 hover:bg-white/16 text-[10px] font-semibold text-slate-300 cursor-pointer"
+                          title="Guardar arma da mão"
+                        >
+                          ✋ Guardar
+                        </button>
+                      )}
+                    </div>
+
+                    <div className="space-y-1.5">
+                      {COMBAT_ARSENAL.filter((w) => w.category === combatSubTab).map((w) => {
+                        const isSelected = selectedAttackId === w.id;
+                        return (
+                          <div
+                            key={w.id}
+                            className={`px-2.5 py-2 rounded-xl border flex items-center justify-between gap-2 transition ${
+                              isSelected
+                                ? 'bg-rose-500/22 border-rose-400/60'
+                                : 'bg-white/6 hover:bg-white/12 border-white/10'
+                            }`}
+                          >
+                            <button
+                              type="button"
+                              onClick={() => selectCombatAttack(w.id)}
+                              className="flex items-center gap-2 min-w-0 flex-1 text-left cursor-pointer"
+                            >
+                              <span className="text-lg shrink-0">{w.emoji}</span>
+                              <div className="min-w-0">
+                                <div className="text-xs font-bold text-white truncate">
+                                  {w.label}
+                                </div>
+                                <div className="text-[10px] text-slate-300 truncate">
+                                  {w.desc} • <strong className="text-rose-300">-{w.damage} HP</strong>
+                                </div>
+                              </div>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => performAttack(w.id)}
+                              className="px-2.5 py-1 rounded-lg bg-rose-500 hover:bg-rose-400 text-white text-[10px] font-extrabold shrink-0 cursor-pointer"
+                            >
+                              Bater
+                            </button>
+                          </div>
+                        );
+                      })}
+                    </div>
+
+                    <div className="text-[10px] text-slate-400 text-center pt-1 border-t border-white/10">
+                      Aperte <strong className="text-rose-300">[F]</strong> ou clique em{' '}
+                      <strong className="text-rose-300">Atacar</strong> • Morreu? Volta à vida em 10s!
+                    </div>
+                  </div>
+                )}
+
                 {/* 2. EXPRESSAR: DANÇAS & EMOÇÕES */}
                 {dockTab === 'express' && (
                   <div className="space-y-2">
@@ -3799,8 +4517,47 @@ export default function App() {
               </div>
             )}
 
+            {/* Quick Attack Trigger Button (Works on Desktop & Mobile!) */}
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                disabled={isDead}
+                onClick={() => performAttack()}
+                className={`px-4 py-2 rounded-2xl font-extrabold text-xs shadow-2xl border flex items-center gap-1.5 transition cursor-pointer ${
+                  isDead
+                    ? 'bg-slate-800/80 border-white/10 text-slate-400 cursor-not-allowed'
+                    : 'bg-gradient-to-r from-rose-600 to-orange-500 hover:brightness-110 active:scale-95 border-rose-300/50 text-white'
+                }`}
+                title="Atacar com a arma ou golpe equipado [Tecla F]"
+              >
+                <span className="text-sm">{COMBAT_MAP[selectedAttackId]?.emoji || '🪵'}</span>
+                <span>
+                  {isDead
+                    ? `💀 Volta em ${respawnCountdown}s`
+                    : `ATACAR • ${COMBAT_MAP[selectedAttackId]?.shortLabel || 'Porrete'} [F]`}
+                </span>
+              </button>
+            </div>
+
             {/* Compact Dock Pill Bar */}
             <div className="flex items-center gap-1 bg-slate-950/70 backdrop-blur-md border border-white/12 p-1 rounded-2xl shadow-xl">
+              <button
+                type="button"
+                onClick={() => {
+                  if (dockOpen && dockTab === 'treta') setDockOpen(false);
+                  else {
+                    setDockTab('treta');
+                    setDockOpen(true);
+                  }
+                }}
+                className={`px-2.5 py-1.5 rounded-xl text-xs font-bold transition cursor-pointer whitespace-nowrap ${
+                  dockOpen && dockTab === 'treta'
+                    ? 'bg-rose-500 text-white'
+                    : 'text-rose-200 hover:bg-white/10'
+                }`}
+              >
+                ⚔️ Treta
+              </button>
               <button
                 type="button"
                 onClick={() => {

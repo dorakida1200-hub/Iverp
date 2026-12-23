@@ -277,7 +277,9 @@ export const PrivateChatModal: React.FC<PrivateChatModalProps> = ({
               </div>
               <div className="text-[11px] text-emerald-400 font-semibold flex items-center gap-1">
                 <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 inline-block" />
-                <span>Chat Privado • {friendStatus === 'friends' ? 'Amigo(a)' : 'Online'}</span>
+                <span>
+                  Chat Privado • {friendStatus === 'friends' ? 'Amigo(a)' : 'Online'} • ⏱️ apaga em 1 min
+                </span>
               </div>
             </div>
           </div>
@@ -322,7 +324,7 @@ export const PrivateChatModal: React.FC<PrivateChatModalProps> = ({
               <div className="text-2xl">💬🎙️🔒</div>
               <p className="font-semibold text-slate-300">Conversa privada com {npc.name}</p>
               <p className="text-[11px] max-w-[260px] mx-auto">
-                Mande mensagem de texto, grave um áudio de voz ou envie uma foto de visualização única (1x)!
+                Mande texto, áudio ou foto 1x — cada comentário é excluído automaticamente após 1 minuto!
               </p>
             </div>
           )}

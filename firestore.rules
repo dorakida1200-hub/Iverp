@@ -67,6 +67,7 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'uid', 'online', 'room', 'x', 'z', 'rotY', 'emote',
           'hasDrink', 'isMoving', 'isSprinting', 'socialStatus',
+          'weapon', 'hp', 'isDead',
           'name', 'identity', 'pronouns', 'bio', 'flag', 'photoUrl',
           'avatar', 'lastSeenAt', 'createdAt'
         ])
@@ -82,6 +83,9 @@ service cloud.firestore {
         && data.isMoving is bool
         && data.isSprinting is bool
         && isValidSocialStatus(data.socialStatus)
+        && (!('weapon' in data) || (data.weapon is string && data.weapon.size() <= 24))
+        && (!('hp' in data) || (data.hp is number && data.hp >= 0 && data.hp <= 100))
+        && (!('isDead' in data) || data.isDead is bool)
         && data.name is string && data.name.size() >= 1 && data.name.size() <= 24
         && data.identity is string && data.identity.size() <= 32
         && data.pronouns is string && data.pronouns.size() <= 20
@@ -122,7 +126,7 @@ service cloud.firestore {
         && data.fromName is string && data.fromName.size() >= 1 && data.fromName.size() <= 24
         && isValidId(data.toId)
         && data.toId == targetPlayerId
-        && data.kind is string && data.kind in ['poke', 'hug', 'drink', 'dance', 'match', 'friend_request', 'friend_accept']
+        && data.kind is string && data.kind in ['poke', 'hug', 'drink', 'dance', 'match', 'friend_request', 'friend_accept', 'attack']
         && data.payload is string && data.payload.size() <= 64
         && isValidRoom(data.room)
         && data.createdAt is timestamp;
@@ -180,16 +184,18 @@ service cloud.firestore {
         && incoming().createdAt == existing().createdAt
         && incoming().lastSeenAt == request.time
         && (
-          // Action: Move / Heartbeat / Emote / Room Change / Disconnect
+          // Action: Move / Heartbeat / Emote / Combat / Room Change / Disconnect
           incoming().diff(existing()).affectedKeys().hasOnly([
             'online', 'room', 'x', 'z', 'rotY', 'emote',
-            'hasDrink', 'isMoving', 'isSprinting', 'socialStatus', 'lastSeenAt'
+            'hasDrink', 'isMoving', 'isSprinting', 'socialStatus',
+            'weapon', 'hp', 'isDead', 'lastSeenAt'
           ])
           ||
           // Action: Update Profile / Avatar / Full Sync
           incoming().diff(existing()).affectedKeys().hasOnly([
             'online', 'room', 'x', 'z', 'rotY', 'emote',
             'hasDrink', 'isMoving', 'isSprinting', 'socialStatus',
+            'weapon', 'hp', 'isDead',
             'name', 'identity', 'pronouns', 'bio', 'flag', 'photoUrl', 'avatar', 'lastSeenAt'
           ])
         );
@@ -259,7 +265,10 @@ service cloud.firestore {
           && exists(/databases/$(database)/documents/players/$(incoming().senderId));
 
         allow update: if false;
-        allow delete: if false;
+        allow delete: if isValidRoom(roomId)
+          && isValidId(messageId)
+          && exists(/databases/$(database)/documents/rooms/$(roomId))
+          && request.time >= existing().createdAt + duration.value(55, 's');
       }
     }
 
@@ -319,7 +328,10 @@ service cloud.firestore {
           && incoming().diff(existing()).affectedKeys().hasOnly(['viewed', 'imageUrl'])
           && exists(/databases/$(database)/documents/dmThreads/$(threadId));
 
-        allow delete: if false;
+        allow delete: if isValidId(threadId)
+          && isValidId(messageId)
+          && exists(/databases/$(database)/documents/dmThreads/$(threadId))
+          && request.time >= existing().createdAt + duration.value(55, 's');
       }
     }
   }

@@ -20,7 +20,11 @@ export type SocialCardAction =
   | 'match'
   | 'drink'
   | 'dance'
-  | 'hug';
+  | 'hug'
+  | 'attack_porrete'
+  | 'attack_soco'
+  | 'attack_chinelo'
+  | 'attack_bomba';
 
 interface SocialCardModalProps {
   npc: NpcTemplate;
@@ -174,6 +178,47 @@ export const SocialCardModal: React.FC<SocialCardModalProps> = ({
           >
             🪗 Puxar Forró
           </button>
+        </div>
+
+        {/* Direct Cartoon Brawl / Aggression Quick Actions */}
+        <div className="pt-1 border-t border-white/10 space-y-1.5">
+          <div className="text-[10px] font-bold uppercase tracking-wider text-rose-300">
+            ⚔️ Treta / Agredir
+          </div>
+          <div className="grid grid-cols-4 gap-1.5">
+            <button
+              type="button"
+              onClick={() => onAction('attack_porrete')}
+              className="py-2 px-1.5 rounded-xl bg-amber-600/85 hover:bg-amber-500 text-white text-[11px] font-extrabold transition cursor-pointer"
+              title="Dar porretada"
+            >
+              🪵 Porrete
+            </button>
+            <button
+              type="button"
+              onClick={() => onAction('attack_soco')}
+              className="py-2 px-1.5 rounded-xl bg-rose-600/85 hover:bg-rose-500 text-white text-[11px] font-extrabold transition cursor-pointer"
+              title="Dar soco"
+            >
+              👊 Soco
+            </button>
+            <button
+              type="button"
+              onClick={() => onAction('attack_chinelo')}
+              className="py-2 px-1.5 rounded-xl bg-sky-600/85 hover:bg-sky-500 text-white text-[11px] font-extrabold transition cursor-pointer"
+              title="Jogar chinelo"
+            >
+              🩴 Chinelo
+            </button>
+            <button
+              type="button"
+              onClick={() => onAction('attack_bomba')}
+              className="py-2 px-1.5 rounded-xl bg-red-600/90 hover:bg-red-500 text-white text-[11px] font-extrabold transition cursor-pointer"
+              title="Jogar bomba"
+            >
+              💣 Bomba
+            </button>
+          </div>
         </div>
       </div>
     </div>
