@@ -1,0 +1,395 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global Safety Net (Default Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // === Global Primitives ===
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidRoom(room) {
+      return room is string && room in ['street', 'estacao', 'bar', 'partage', 'balada', 'cafe'];
+    }
+
+    function isValidSocialStatus(status) {
+      return status is string && status in ['chat', 'drinks', 'dance', 'flirt', 'chill'];
+    }
+
+    function isValidAvatarMap(av) {
+      return av is map
+        && av.keys().hasAll([
+          'costume', 'body', 'skin', 'hairStyle', 'hairColor',
+          'outfit', 'topColor', 'bottomColor', 'shoeColor',
+          'accessories', 'wink', 'mount', 'pet'
+        ])
+        && av.keys().hasOnly([
+          'costume', 'cuteOutfit', 'body', 'skin', 'hairStyle', 'hairColor',
+          'outfit', 'topColor', 'bottomColor', 'shoeColor',
+          'accessories', 'wink', 'mount', 'pet'
+        ])
+        && av.costume is string && av.costume.size() <= 32
+        && (!('cuteOutfit' in av) || (av.cuteOutfit is string && av.cuteOutfit.size() <= 32))
+        && av.body is string && av.body.size() <= 24
+        && av.skin is string && av.skin.size() <= 16
+        && av.hairStyle is string && av.hairStyle.size() <= 32
+        && av.hairColor is string && av.hairColor.size() <= 16
+        && av.outfit is string && av.outfit.size() <= 24
+        && av.topColor is string && av.topColor.size() <= 16
+        && av.bottomColor is string && av.bottomColor.size() <= 16
+        && av.shoeColor is string && av.shoeColor.size() <= 16
+        && av.accessories is list && av.accessories.size() <= 12
+        && (av.accessories.size() == 0 || (av.accessories[0] is string && av.accessories[0].size() <= 32))
+        && av.wink is bool
+        && av.mount is string && av.mount.size() <= 32
+        && av.pet is string && av.pet.size() <= 32;
+    }
+
+    // === Validation Blueprints ===
+    function isValidPlayer(data) {
+      return data.keys().hasAll([
+          'uid', 'online', 'room', 'x', 'z', 'rotY', 'emote',
+          'hasDrink', 'isMoving', 'isSprinting', 'socialStatus',
+          'name', 'identity', 'pronouns', 'bio', 'flag', 'avatar',
+          'lastSeenAt', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'uid', 'online', 'room', 'x', 'z', 'rotY', 'emote',
+          'hasDrink', 'isMoving', 'isSprinting', 'socialStatus',
+          'name', 'identity', 'pronouns', 'bio', 'flag', 'photoUrl',
+          'avatar', 'lastSeenAt', 'createdAt'
+        ])
+        && isValidId(data.uid)
+        && data.uid == request.auth.uid
+        && data.online is bool
+        && isValidRoom(data.room)
+        && data.x is number && data.x >= -220 && data.x <= 220
+        && data.z is number && data.z >= -220 && data.z <= 220
+        && data.rotY is number && data.rotY >= -12 && data.rotY <= 12
+        && data.emote is string && data.emote.size() >= 1 && data.emote.size() <= 24
+        && data.hasDrink is bool
+        && data.isMoving is bool
+        && data.isSprinting is bool
+        && isValidSocialStatus(data.socialStatus)
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 24
+        && data.identity is string && data.identity.size() <= 32
+        && data.pronouns is string && data.pronouns.size() <= 20
+        && data.bio is string && data.bio.size() <= 60
+        && data.flag is string && data.flag.size() <= 24
+        && (!('photoUrl' in data) || (data.photoUrl is string && data.photoUrl.size() <= 65000))
+        && isValidAvatarMap(data.avatar)
+        && data.lastSeenAt is timestamp
+        && data.createdAt is timestamp;
+    }
+
+    function isValidUserPrivate(data) {
+      return data.keys().hasAll(['uid', 'friends', 'matches', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'friends', 'matches', 'createdAt', 'updatedAt'])
+        && isValidId(data.uid)
+        && data.uid == request.auth.uid
+        && data.friends is list && data.friends.size() <= 100
+        && (data.friends.size() == 0 || (data.friends[0] is string && data.friends[0].size() <= 128))
+        && data.matches is list && data.matches.size() <= 100
+        && (data.matches.size() == 0 || (data.matches[0] is string && data.matches[0].size() <= 128))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidRoomDoc(data, roomId) {
+      return data.keys().hasAll(['roomId', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['roomId', 'createdAt', 'updatedAt'])
+        && isValidRoom(roomId)
+        && data.roomId == roomId
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidRoomMessage(data, roomId) {
+      return data.keys().hasAll(['senderId', 'senderName', 'room', 'text', 'kind', 'createdAt'])
+        && data.keys().hasOnly(['senderId', 'senderName', 'room', 'text', 'kind', 'createdAt'])
+        && isValidId(data.senderId)
+        && data.senderId == request.auth.uid
+        && data.senderName is string && data.senderName.size() >= 1 && data.senderName.size() <= 24
+        && isValidRoom(data.room)
+        && data.room == roomId
+        && data.text is string && data.text.size() >= 1 && data.text.size() <= 180
+        && data.kind is string && data.kind in ['chat', 'toast', 'dance', 'icebreaker']
+        && data.createdAt is timestamp;
+    }
+
+    function isValidInteraction(data) {
+      return data.keys().hasAll(['fromId', 'fromName', 'toId', 'kind', 'payload', 'room', 'createdAt'])
+        && data.keys().hasOnly(['fromId', 'fromName', 'toId', 'kind', 'payload', 'room', 'createdAt'])
+        && isValidId(data.fromId)
+        && data.fromId == request.auth.uid
+        && data.fromName is string && data.fromName.size() >= 1 && data.fromName.size() <= 24
+        && isValidId(data.toId)
+        && data.toId != request.auth.uid
+        && data.kind is string && data.kind in ['poke', 'hug', 'drink', 'dance', 'match', 'friend_request', 'friend_accept']
+        && data.payload is string && data.payload.size() <= 64
+        && isValidRoom(data.room)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidDmThread(data, threadId) {
+      return data.keys().hasAll(['participantIds', 'lastSenderId', 'lastSenderName', 'lastPreview', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['participantIds', 'lastSenderId', 'lastSenderName', 'lastPreview', 'createdAt', 'updatedAt'])
+        && data.participantIds is list
+        && data.participantIds.size() == 2
+        && isValidId(data.participantIds[0])
+        && isValidId(data.participantIds[1])
+        && data.participantIds[0] < data.participantIds[1]
+        && threadId == (data.participantIds[0] + '_' + data.participantIds[1])
+        && request.auth.uid in data.participantIds
+        && isValidId(data.lastSenderId)
+        && data.lastSenderId == request.auth.uid
+        && data.lastSenderName is string && data.lastSenderName.size() >= 1 && data.lastSenderName.size() <= 24
+        && data.lastPreview is string && data.lastPreview.size() <= 100
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidDmMessage(data) {
+      return data.keys().hasAll(['senderId', 'senderName', 'kind', 'createdAt'])
+        && data.keys().hasOnly([
+          'senderId', 'senderName', 'kind', 'text', 'audioUrl',
+          'audioDuration', 'isSynthVoice', 'imageUrl', 'viewOnce', 'viewed', 'createdAt'
+        ])
+        && isValidId(data.senderId)
+        && data.senderName is string && data.senderName.size() >= 1 && data.senderName.size() <= 24
+        && data.kind is string && data.kind in ['text', 'voice', 'photo', 'poke']
+        && (!('text' in data) || (data.text is string && data.text.size() <= 400))
+        && (!('audioUrl' in data) || (data.audioUrl is string && data.audioUrl.size() <= 240000))
+        && (!('audioDuration' in data) || (data.audioDuration is number && data.audioDuration >= 0 && data.audioDuration <= 30))
+        && (!('isSynthVoice' in data) || data.isSynthVoice is bool)
+        && (!('imageUrl' in data) || (data.imageUrl is string && data.imageUrl.size() <= 240000))
+        && (!('viewOnce' in data) || data.viewOnce is bool)
+        && (!('viewed' in data) || data.viewed is bool)
+        && data.createdAt is timestamp;
+    }
+
+    // === 1. Public Players (Live Presence & Avatars, No PII) ===
+    match /players/{playerId} {
+      allow get: if isSignedIn() && isValidId(playerId) && (playerId == request.auth.uid || existing().online == true);
+      allow list: if isSignedIn() && existing().online == true;
+
+      allow create: if isVerifiedUser()
+        && isValidId(playerId)
+        && playerId == request.auth.uid
+        && isValidPlayer(incoming())
+        && incoming().createdAt == request.time
+        && incoming().lastSeenAt == request.time;
+
+      allow update: if isVerifiedUser()
+        && isValidId(playerId)
+        && playerId == request.auth.uid
+        && isValidPlayer(incoming())
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().lastSeenAt == request.time
+        && (
+          // Action: Move / Heartbeat / Emote / Room Change
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'online', 'room', 'x', 'z', 'rotY', 'emote',
+            'hasDrink', 'isMoving', 'isSprinting', 'socialStatus', 'lastSeenAt'
+          ])
+          ||
+          // Action: Update Profile / Avatar / Full Sync
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'online', 'room', 'x', 'z', 'rotY', 'emote',
+            'hasDrink', 'isMoving', 'isSprinting', 'socialStatus',
+            'name', 'identity', 'pronouns', 'bio', 'flag', 'photoUrl', 'avatar', 'lastSeenAt'
+          ])
+        );
+
+      allow delete: if isVerifiedUser() && isValidId(playerId) && isOwner(playerId);
+    }
+
+    // === 2. Owner-Only Private Social State (Friends & Matches) ===
+    match /userPrivate/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && isOwner(userId);
+      allow list: if false;
+
+      allow create: if isVerifiedUser()
+        && isValidId(userId)
+        && isOwner(userId)
+        && isValidUserPrivate(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedUser()
+        && isValidId(userId)
+        && isOwner(userId)
+        && isValidUserPrivate(incoming())
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['friends', 'matches', 'updatedAt']);
+
+      allow delete: if isVerifiedUser() && isValidId(userId) && isOwner(userId);
+    }
+
+    // === 3. Rooms & Public Room Chat ===
+    match /rooms/{roomId} {
+      allow get: if isSignedIn() && isValidRoom(roomId);
+      allow list: if false;
+
+      allow create: if isVerifiedUser()
+        && isValidRoom(roomId)
+        && isValidRoomDoc(incoming(), roomId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedUser()
+        && isValidRoom(roomId)
+        && isValidRoomDoc(incoming(), roomId)
+        && incoming().roomId == existing().roomId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['updatedAt']);
+
+      allow delete: if false;
+
+      match /messages/{messageId} {
+        allow get: if isSignedIn()
+          && isValidRoom(roomId)
+          && isValidId(messageId)
+          && exists(/databases/$(database)/documents/rooms/$(roomId));
+
+        allow list: if isSignedIn()
+          && isValidRoom(roomId)
+          && exists(/databases/$(database)/documents/rooms/$(roomId));
+
+        allow create: if isVerifiedUser()
+          && isValidRoom(roomId)
+          && isValidId(messageId)
+          && isValidRoomMessage(incoming(), roomId)
+          && incoming().createdAt == request.time
+          && exists(/databases/$(database)/documents/rooms/$(roomId))
+          && exists(/databases/$(database)/documents/players/$(request.auth.uid));
+
+        allow update: if false;
+        allow delete: if isVerifiedUser()
+          && isValidRoom(roomId)
+          && isValidId(messageId)
+          && existing().senderId == request.auth.uid;
+      }
+    }
+
+    // === 4. Real-Time Directed Social Interactions ===
+    match /interactions/{interactionId} {
+      allow get: if isSignedIn()
+        && isValidId(interactionId)
+        && (existing().toId == request.auth.uid || existing().fromId == request.auth.uid);
+
+      allow list: if isSignedIn() && existing().toId == request.auth.uid;
+
+      allow create: if isVerifiedUser()
+        && isValidId(interactionId)
+        && isValidInteraction(incoming())
+        && incoming().createdAt == request.time
+        && exists(/databases/$(database)/documents/players/$(request.auth.uid))
+        && exists(/databases/$(database)/documents/players/$(incoming().toId));
+
+      allow update: if false;
+
+      allow delete: if isVerifiedUser()
+        && isValidId(interactionId)
+        && (existing().toId == request.auth.uid || existing().fromId == request.auth.uid);
+    }
+
+    // === 5. Private 1-to-1 DM Threads & Messages ===
+    match /dmThreads/{threadId} {
+      allow get: if isSignedIn()
+        && isValidId(threadId)
+        && request.auth.uid in existing().participantIds;
+
+      allow list: if isSignedIn()
+        && request.auth.uid in existing().participantIds;
+
+      allow create: if isVerifiedUser()
+        && isValidId(threadId)
+        && isValidDmThread(incoming(), threadId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && exists(/databases/$(database)/documents/players/$(incoming().participantIds[0]))
+        && exists(/databases/$(database)/documents/players/$(incoming().participantIds[1]));
+
+      allow update: if isVerifiedUser()
+        && isValidId(threadId)
+        && request.auth.uid in existing().participantIds
+        && isValidDmThread(incoming(), threadId)
+        && incoming().participantIds == existing().participantIds
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'lastSenderId', 'lastSenderName', 'lastPreview', 'updatedAt'
+        ]);
+
+      allow delete: if false;
+
+      match /messages/{messageId} {
+        allow get: if isSignedIn()
+          && isValidId(threadId)
+          && isValidId(messageId)
+          && request.auth.uid in get(/databases/$(database)/documents/dmThreads/$(threadId)).data.participantIds;
+
+        allow list: if isSignedIn()
+          && isValidId(threadId)
+          && request.auth.uid in get(/databases/$(database)/documents/dmThreads/$(threadId)).data.participantIds;
+
+        allow create: if isVerifiedUser()
+          && isValidId(threadId)
+          && isValidId(messageId)
+          && isValidDmMessage(incoming())
+          && incoming().senderId == request.auth.uid
+          && incoming().createdAt == request.time
+          && exists(/databases/$(database)/documents/dmThreads/$(threadId))
+          && request.auth.uid in get(/databases/$(database)/documents/dmThreads/$(threadId)).data.participantIds;
+
+        // Action: Participant consumes a view-once photo (terminal lock once viewed == true)
+        allow update: if isVerifiedUser()
+          && isValidId(threadId)
+          && isValidId(messageId)
+          && isValidDmMessage(incoming())
+          && existing().kind == 'photo'
+          && existing().viewOnce == true
+          && existing().viewed == false
+          && incoming().senderId == existing().senderId
+          && incoming().senderName == existing().senderName
+          && incoming().kind == existing().kind
+          && incoming().viewOnce == existing().viewOnce
+          && incoming().createdAt == existing().createdAt
+          && incoming().viewed == true
+          && incoming().imageUrl == ''
+          && incoming().diff(existing()).affectedKeys().hasOnly(['viewed', 'imageUrl'])
+          && request.auth.uid in get(/databases/$(database)/documents/dmThreads/$(threadId)).data.participantIds;
+
+        allow delete: if false;
+      }
+    }
+  }
+}

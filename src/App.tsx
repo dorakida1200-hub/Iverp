@@ -1,9 +1,12 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { onAuthStateChanged, type User } from 'firebase/auth';
 import {
   Camera,
+  Check,
   ChevronDown,
   ChevronUp,
   Clapperboard,
+  Copy,
   DoorOpen,
   Keyboard,
   MapPin,
@@ -45,12 +48,18 @@ import {
   FLAGS,
   MOUNTS,
   MUNICIPALITIES,
-  NPC_TEMPLATES,
   PETS,
   VENUES,
   WEATHER_MODES,
 } from './data/gameData';
-import { MultiplayerClient } from './net/multiplayer';
+import { auth, signInWithGoogle, signOutUser } from './firebase';
+import {
+  FirebaseMultiplayerClient,
+  loadSavedUserFromFirestore,
+  saveUserPrivateGraph,
+  type DmThreadSummary,
+  type OnlinePlayerSummary,
+} from './net/firebaseMultiplayer';
 import { animateMount, animatePet, createMountMesh, createPetMesh } from './three/animals';
 import {
   animateAvatar,
@@ -80,7 +89,6 @@ import type {
   MunicipalityDef,
   MunicipalityId,
   NearbyDoor,
-  NpcRuntime,
   NpcTemplate,
   PetId,
   PhotoSnapshot,
@@ -137,43 +145,10 @@ function nowTimeStr(): string {
   return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
 }
 
-function createNpcPostcardDataUrl(npcName: string): string {
-  const canvas = document.createElement('canvas');
-  canvas.width = 480;
-  canvas.height = 320;
-  const ctx = canvas.getContext('2d');
-  if (ctx) {
-    const grad = ctx.createLinearGradient(0, 0, 480, 320);
-    grad.addColorStop(0, '#0f172a');
-    grad.addColorStop(0.55, '#7c2d12');
-    grad.addColorStop(1, '#f97316');
-    ctx.fillStyle = grad;
-    ctx.fillRect(0, 0, 480, 320);
-
-    ctx.strokeStyle = '#facc15';
-    ctx.lineWidth = 4;
-    ctx.beginPath();
-    ctx.arc(360, 145, 72, 0, Math.PI * 2);
-    ctx.stroke();
-    for (let i = 0; i < 8; i++) {
-      const a = (i / 8) * Math.PI * 2;
-      ctx.beginPath();
-      ctx.moveTo(360, 145);
-      ctx.lineTo(360 + Math.cos(a) * 72, 145 + Math.sin(a) * 72);
-      ctx.stroke();
-    }
-
-    ctx.fillStyle = '#ffffff';
-    ctx.font = 'bold 24px Outfit, sans-serif';
-    ctx.fillText(`Foto de ${npcName} 📸`, 28, 56);
-    ctx.fillStyle = '#fde68a';
-    ctx.font = '600 17px Outfit, sans-serif';
-    ctx.fillText('Estação das Artes • Mossoró, RN 🎡', 28, 88);
-    ctx.fillStyle = 'rgba(255,255,255,0.85)';
-    ctx.font = '500 15px Outfit, sans-serif';
-    ctx.fillText('“Bora resenhar e tomar uma aqui na praça!”', 28, 282);
-  }
-  return canvas.toDataURL('image/png');
+function getRoomLabel(roomId: SceneId): string {
+  if (roomId === 'street') return '🌴 Praça de Mossoró';
+  const venue = VENUES.find((v) => v.id === roomId);
+  return venue ? `${venue.emoji} ${venue.shortName}` : '🌴 Mossoró';
 }
 
 function detectMunicipality(x: number, z: number): MunicipalityDef {
@@ -215,8 +190,8 @@ interface EngineState {
   jumpVel: number;
   targetPos: THREE.Vector3 | null;
   clickMarker: THREE.Mesh | null;
-  npcs: NpcRuntime[];
   remotePlayers: Map<string, RemotePlayerRuntime>;
+  remoteAvatarSignatures: Map<string, string>;
   particles: ParticleManager | null;
   fireworkTimer: number;
   stageFireworkTimer: number;
@@ -305,12 +280,19 @@ export default function App() {
   const [chatOpen, setChatOpen] = useState(true);
   const [chatFocused, setChatFocused] = useState(false);
   const [chatChannel, setChatChannel] = useState<'public' | 'private'>('public');
+  // Firebase Authentication State
+  const [authReady, setAuthReady] = useState(false);
+  const [authUser, setAuthUser] = useState<User | null>(null);
+  const [authLoading, setAuthLoading] = useState(false);
+  const [authError, setAuthError] = useState<string | null>(null);
+  const [copiedInvite, setCopiedInvite] = useState(false);
+
   const [chatLogs, setChatLogs] = useState<Record<SceneId, ChatMessage[]>>({
     street: [
       {
         id: 1,
         sender: 'Moscool',
-        text: 'Bem-vindo ao Moscool! Aperte [Enter] para conversar, clique em alguém para chat privado ou abra o Boteco [B] para tomar Ypióca, Pitú ou 51!',
+        text: 'Bem-vindo ao Moscool Ao Vivo! Apenas pessoas reais conectadas — aperte [Enter] para conversar ou clique em alguém para interagir!',
         system: true,
       },
     ],
@@ -328,8 +310,10 @@ export default function App() {
   const [pokesByNpc, setPokesByNpc] = useState<Record<string, number>>({});
   const [privateChats, setPrivateChats] = useState<Record<string, PrivateMessage[]>>({});
   const [unreadPrivate, setUnreadPrivate] = useState<Record<string, number>>({});
+  const [dmThreads, setDmThreads] = useState<DmThreadSummary[]>([]);
   const [matches, setMatches] = useState<string[]>(() => initialSave.matches || []);
   const [showFittingRoom, setShowFittingRoom] = useState(false);
+  const [allOnlinePlayers, setAllOnlinePlayers] = useState<OnlinePlayerSummary[]>([]);
   const [remotePeopleList, setRemotePeopleList] = useState<NpcTemplate[]>([]);
 
   // Pro Photo Studio
@@ -342,7 +326,7 @@ export default function App() {
   const [onlineCount, setOnlineCount] = useState(1);
   const [radioOn, setRadioOn] = useState(false);
   const [radioStation, setRadioStation] = useState('Rádio Sertão');
-  const [seasonalEvent, setSeasonalEvent] = useState<SeasonalEventState | null>(null);
+  const [seasonalEvent] = useState<SeasonalEventState | null>(null);
   const [incomingFriendReq, setIncomingFriendReq] = useState<{ fromId: string; fromName: string } | null>(null);
   const [stageShowDancers, setStageShowDancers] = useState(0);
   const [groupToastBanner, setGroupToastBanner] = useState<{
@@ -351,11 +335,99 @@ export default function App() {
     count: number;
   } | null>(null);
 
-  const mpRef = useRef<MultiplayerClient | null>(null);
+  const mpRef = useRef<FirebaseMultiplayerClient | null>(null);
   const groupToastTimerRef = useRef<number | null>(null);
   const lastCachacaSipAtRef = useRef<number>(0);
+  const lastThreadUpdatedRef = useRef<Record<string, number>>({});
+  const activePrivateIdRef = useRef<string | null>(null);
+  const firestoreLoadedRef = useRef(false);
 
-  // Persist save to localStorage
+  useEffect(() => {
+    activePrivateIdRef.current = activePrivateNpc?.id || null;
+  }, [activePrivateNpc]);
+
+  // Firebase Auth listener + load saved cloud profile/friends/matches
+  useEffect(() => {
+    const unsub = onAuthStateChanged(auth, (user) => {
+      setAuthUser(user);
+      setAuthReady(true);
+      setAuthError(null);
+
+      if (!user) {
+        firestoreLoadedRef.current = false;
+        setScreen('creator');
+        return;
+      }
+
+      void loadSavedUserFromFirestore(user.uid)
+        .then((saved) => {
+          firestoreLoadedRef.current = true;
+          if (saved.profile) {
+            setProfile((prev) => ({ ...prev, ...saved.profile }));
+          } else {
+            const googleName = (user.displayName || '').trim().split(' ')[0]?.slice(0, 18);
+            const googlePhoto =
+              user.photoURL && user.photoURL.length <= 64000 ? user.photoURL : undefined;
+            setProfile((prev) => ({
+              ...prev,
+              name:
+                prev.name && prev.name !== DEFAULT_PROFILE.name
+                  ? prev.name
+                  : googleName || prev.name,
+              photoUrl: prev.photoUrl || googlePhoto,
+            }));
+          }
+          if (saved.avatarConfig) {
+            setAvatarConfig((prev) => ({ ...prev, ...saved.avatarConfig }));
+          }
+          if (saved.socialStatus) {
+            setSocialStatus(saved.socialStatus);
+          }
+          if (saved.friends.length > 0) {
+            setFriends(saved.friends);
+          }
+          if (saved.matches.length > 0) {
+            setMatches(saved.matches);
+          }
+        })
+        .catch(() => {
+          firestoreLoadedRef.current = true;
+        });
+    });
+    return unsub;
+  }, []);
+
+  const handleGoogleSignIn = useCallback(async () => {
+    setAuthLoading(true);
+    setAuthError(null);
+    try {
+      await signInWithGoogle();
+    } catch (err) {
+      const code = (err as { code?: string })?.code || '';
+      if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
+        setAuthError('Login cancelado. Clique novamente para entrar com sua conta Google.');
+      } else if (code === 'auth/unauthorized-domain') {
+        setAuthError(
+          'Domínio ainda não autorizado no Firebase Authentication. Adicione este domínio em Firebase Console → Authentication → Settings → Authorized domains.'
+        );
+      } else if (code === 'auth/popup-blocked') {
+        setAuthError('O navegador bloqueou o popup do Google. Libere popups para este site e tente de novo.');
+      } else {
+        setAuthError('Não foi possível entrar com o Google agora. Tente novamente.');
+      }
+    } finally {
+      setAuthLoading(false);
+    }
+  }, []);
+
+  const handleSignOut = useCallback(async () => {
+    mpRef.current?.disconnect();
+    mpRef.current = null;
+    await signOutUser();
+    setScreen('creator');
+  }, []);
+
+  // Persist save to localStorage + sync private friends/matches to Firestore
   useEffect(() => {
     try {
       const payload: SavedState = {
@@ -370,6 +442,11 @@ export default function App() {
       // Ignore storage errors
     }
   }, [profile, avatarConfig, friends, matches, socialStatus]);
+
+  useEffect(() => {
+    if (!authUser || !firestoreLoadedRef.current) return;
+    void saveUserPrivateGraph(authUser.uid, friends, matches).catch(() => {});
+  }, [authUser, friends, matches]);
 
   // Virtual Joystick State
   const [isTouchDevice, setIsTouchDevice] = useState(false);
@@ -403,8 +480,8 @@ export default function App() {
     jumpVel: 0,
     targetPos: null,
     clickMarker: null,
-    npcs: [],
     remotePlayers: new Map(),
+    remoteAvatarSignatures: new Map(),
     particles: null,
     fireworkTimer: 0,
     stageFireworkTimer: 0,
@@ -596,7 +673,7 @@ export default function App() {
       }
 
       if (item.drunkDelta > 0) {
-        // Check if multiple avatars (real players or nearby buddies in the Boteco/plaza) are drinking cachaça simultaneously!
+        // Check if multiple REAL online players are drinking cachaça simultaneously nearby!
         const toastPositions: THREE.Vector3[] = [eng.playerPos.clone()];
         const toastRadius = currentSceneIdRef.current === 'bar' ? 18 : 11.5;
 
@@ -608,22 +685,6 @@ export default function App() {
             ) {
               toastPositions.push(rp.pos.clone());
             }
-          });
-
-          const nearbyNpcs = eng.npcs.filter((n) => n.pos.distanceTo(eng.playerPos) < toastRadius);
-          nearbyNpcs.slice(0, 4).forEach((n) => {
-            n.hasDrink = true;
-            n.heldItem = item.id;
-            n.emote = 'toast';
-            n.speechText = `TIM-TIM!! Saúde na ${item.shortLabel}! 🥃✨`;
-            n.speechTimer = 4.0;
-            toastPositions.push(n.pos.clone());
-            window.setTimeout(() => {
-              n.emote = 'drink_gulp';
-            }, 1450);
-            window.setTimeout(() => {
-              n.emote = 'none';
-            }, 3000);
           });
         }
 
@@ -650,7 +711,7 @@ export default function App() {
           );
         }
 
-        mpRef.current?.sendChat(`${item.emoji} Tomou uma dose de ${item.shortLabel}!`);
+        void mpRef.current?.sendChat(`${item.emoji} Tomou uma dose de ${item.shortLabel}!`, 'toast');
 
         if (nextDrunk >= 85) {
           window.setTimeout(() => {
@@ -685,30 +746,14 @@ export default function App() {
       consumeBotecoItem(drink, true);
 
       const toastPositions: THREE.Vector3[] = [eng.playerPos.clone()];
-      eng.npcs.forEach((n) => {
-        if (n.pos.distanceTo(eng.playerPos) < 24) {
-          n.hasDrink = true;
-          n.heldItem = drink.id;
-          n.emote = 'toast';
-          n.speechText = `TIM-TIM! Valeu pela rodada de ${drink.shortLabel}! 🥃✨`;
-          n.speechTimer = 4.4;
-          toastPositions.push(n.pos.clone());
-          window.setTimeout(() => {
-            n.emote = 'drink_gulp';
-          }, 1450);
-          window.setTimeout(() => {
-            n.emote = 'none';
-          }, 3100);
-        }
-      });
-
       eng.remotePlayers.forEach((rp) => {
         if (rp.pos.distanceTo(eng.playerPos) < 24) {
           toastPositions.push(rp.pos.clone());
+          void mpRef.current?.sendInteraction(rp.id, 'drink', drink.id);
         }
       });
 
-      triggerGroupToastCelebration(drink, toastPositions, Math.max(2, toastPositions.length));
+      triggerGroupToastCelebration(drink, toastPositions, toastPositions.length);
       eng.playerSpeech = {
         text: `TIM-TIM!! Rodada de ${drink.shortLabel} pra todo mundo! 🥃✨`,
         timer: 4.4,
@@ -717,10 +762,10 @@ export default function App() {
       addChatMessage(
         currentSceneIdRef.current,
         'Brinde no Boteco',
-        `🥃✨ ${profile.name || 'Você'} pagou uma rodada de ${drink.label} (${Math.max(2, toastPositions.length)} brindando juntos)! Tim-tim!`,
+        `🥃✨ ${profile.name || 'Você'} pagou uma rodada de ${drink.label} (${toastPositions.length} brindando)! Tim-tim!`,
         true
       );
-      mpRef.current?.sendChat(`🥃 Paguei uma rodada de ${drink.label} pra galera! Tim-tim!!`);
+      void mpRef.current?.sendChat(`🥃 Paguei uma rodada de ${drink.label} pra galera! Tim-tim!!`, 'toast');
     },
     [addChatMessage, consumeBotecoItem, profile.name, triggerGroupToastCelebration]
   );
@@ -748,7 +793,23 @@ export default function App() {
     (rp: RemotePlayerState) => {
       const eng = engineRef.current;
       if (!eng.scene) return;
+      const avatarSig = `${currentSceneIdRef.current}:${JSON.stringify(rp.avatar || {})}`;
       const existing = eng.remotePlayers.get(rp.id);
+      const prevSig = eng.remoteAvatarSignatures.get(rp.id);
+
+      // Fast path: only position/emote/profile metadata changed — no 3D mesh rebuild!
+      if (existing && prevSig === avatarSig) {
+        existing.profile = { ...DEFAULT_PROFILE, ...(rp.profile || {}) };
+        existing.targetPos.set(rp.x, 0, rp.z);
+        existing.targetRotY = rp.rotY || 0;
+        existing.emote = rp.emote || 'none';
+        existing.hasDrink = Boolean(rp.hasDrink);
+        existing.isMoving = Boolean(rp.isMoving);
+        existing.isSprinting = Boolean(rp.isSprinting);
+        syncRemotePeopleList();
+        return;
+      }
+
       if (existing) {
         eng.scene.remove(existing.mesh);
         disposeObject3D(existing.mesh);
@@ -784,6 +845,7 @@ export default function App() {
         eng.scene.add(pMesh);
       }
 
+      eng.remoteAvatarSignatures.set(rp.id, avatarSig);
       eng.remotePlayers.set(rp.id, {
         id: rp.id,
         profile: { ...DEFAULT_PROFILE, ...(rp.profile || {}) },
@@ -819,6 +881,7 @@ export default function App() {
         disposeObject3D(existing.petMesh);
       }
       eng.remotePlayers.delete(id);
+      eng.remoteAvatarSignatures.delete(id);
       syncRemotePeopleList();
     },
     [syncRemotePeopleList]
@@ -835,6 +898,7 @@ export default function App() {
       }
     });
     eng.remotePlayers.clear();
+    eng.remoteAvatarSignatures.clear();
     setRemotePeopleList([]);
   }, []);
 
@@ -888,14 +952,7 @@ export default function App() {
           Math.abs(eng.playerPos.x) < 10.5 &&
           eng.playerPos.z < -5.5
         ) {
-          mpRef.current?.sendSyncDance(emoteId);
-          eng.npcs.slice(0, 3).forEach((n, idx) => {
-            n.emote = emoteId;
-            if (n.pos.z > -8) {
-              n.pos.set((idx - 1) * 3.1, 1.0, -14.0);
-              n.mesh.rotation.y = 0;
-            }
-          });
+          void mpRef.current?.sendChat(`💃 Puxou um ${emoteId} no Palco da Estação!`, 'dance');
         }
       }
       return next;
@@ -907,25 +964,8 @@ export default function App() {
     const eng = engineRef.current;
     eng.playerSpeech = { text: prompt, timer: 5.5 };
     addChatMessage(currentSceneIdRef.current, profile.name || 'Você', prompt);
-    mpRef.current?.sendChat(prompt);
+    void mpRef.current?.sendChat(prompt, 'icebreaker');
     eng.particles?.spawnBurst(eng.playerPos, 'sparkle', 14);
-
-    // Nearby NPC jumps into the conversation!
-    const nearbyNpc = eng.npcs.find((n) => n.pos.distanceTo(eng.playerPos) < 18);
-    if (nearbyNpc) {
-      const replies = [
-        'Eita pergunta boa! Eu voto na Pitú bem gelada e forró até de manhã! 🦞🪗',
-        'Com certeza cuscuz com ovo e queijo coalho! Não tem erro! 🌽💛',
-        'Bora todo mundo pra Estação das Artes curtir um piseiro agora! 🎶',
-        'Amei esse papo! Puxa uma cadeira e vem resenhar aqui! 💬✨',
-      ];
-      window.setTimeout(() => {
-        const ans = replies[Math.floor(Math.random() * replies.length)];
-        nearbyNpc.speechText = ans;
-        nearbyNpc.speechTimer = 4.6;
-        addChatMessage(currentSceneIdRef.current, nearbyNpc.template.name, ans);
-      }, 1050);
-    }
   }, [addChatMessage, profile.name]);
 
   // Lighting helper
@@ -1019,64 +1059,8 @@ export default function App() {
     }
   }, []);
 
-  // Spawn NPCs
-  const spawnNpcsForScene = useCallback((scene: THREE.Scene, targetId: SceneId): NpcRuntime[] => {
-    const list =
-      targetId === 'street'
-        ? NPC_TEMPLATES
-        : [...NPC_TEMPLATES].sort(() => 0.5 - Math.random()).slice(0, 6);
-
-    return list.map((tpl, idx) => {
-      const mesh = createAvatarMesh(tpl.avatar, false);
-      let homeX = 0;
-      let homeZ = 0;
-      let roamRadius = 12;
-
-      if (targetId === 'street') {
-        const town =
-          MUNICIPALITIES.find((m) => m.id === (tpl.homeTown || 'mossoro')) || MUNICIPALITIES[0];
-        homeX = town.pos.x;
-        homeZ = town.pos.z;
-        roamRadius = town.id === 'mossoro' ? 18 : 13;
-      } else {
-        homeX = 0;
-        homeZ = 0;
-        roamRadius = 9;
-      }
-
-      let nx = homeX + (Math.random() - 0.5) * roamRadius * 1.4;
-      let nz = homeZ + (Math.random() - 0.5) * roamRadius * 1.4;
-      if (targetId === 'street' && Math.abs(nx) < 4 && Math.abs(nz) < 4) nx += 6;
-
-      mesh.position.set(nx, 0, nz);
-      mesh.userData.npcId = tpl.id;
-      scene.add(mesh);
-
-      const defaultEmote: EmoteId =
-        targetId === 'balada' && idx % 2 === 0
-          ? 'disco'
-          : targetId === 'estacao' && idx % 2 === 0
-          ? 'forro'
-          : 'none';
-
-      return {
-        template: tpl,
-        mesh,
-        pos: new THREE.Vector3(nx, 0, nz),
-        homePos: new THREE.Vector3(homeX, 0, homeZ),
-        roamRadius,
-        target: null,
-        waitTimer: 1 + Math.random() * 3,
-        emote: defaultEmote,
-        hasDrink: targetId === 'bar' && idx % 2 === 0,
-        speechText: '',
-        speechTimer: 2 + Math.random() * 5,
-      };
-    });
-  }, []);
-
   // =========================================================================
-  // SCENE SWITCHER (STREET <-> INTERIORS)
+  // SCENE SWITCHER (STREET <-> INTERIORS — 100% REAL PLAYERS ONLY)
   // =========================================================================
   const switchScene = useCallback(
     (targetId: SceneId, teleportPos?: { x: number; z: number; label: string; emoji: string }) => {
@@ -1107,11 +1091,6 @@ export default function App() {
           eng.scene.remove(eng.envData.root);
           disposeObject3D(eng.envData.root);
         }
-        eng.npcs.forEach((n) => {
-          eng.scene?.remove(n.mesh);
-          disposeObject3D(n.mesh);
-        });
-        eng.npcs = [];
         eng.particles?.clear();
         eng.targetPos = null;
         if (eng.clickMarker) eng.clickMarker.visible = false;
@@ -1134,11 +1113,11 @@ export default function App() {
           eng.playerRotY = Math.PI;
         }
 
-        eng.npcs = spawnNpcsForScene(eng.scene, targetId);
         clearAllRemotePlayers();
         rebuildPlayerAndPet(avatarConfig, targetId);
         applyLightingForScene(targetId, weatherRef.current);
-        mpRef.current?.sendRoomChange(targetId, eng.playerPos.x, eng.playerPos.z);
+        currentSceneIdRef.current = targetId;
+        void mpRef.current?.sendRoomChange(targetId, eng.playerPos.x, eng.playerPos.z);
 
         setCurrentSceneId(targetId);
         setPlayerEmote('none');
@@ -1149,13 +1128,7 @@ export default function App() {
         window.setTimeout(() => setTransitioning(null), 240);
       }, 200);
     },
-    [
-      applyLightingForScene,
-      avatarConfig,
-      clearAllRemotePlayers,
-      rebuildPlayerAndPet,
-      spawnNpcsForScene,
-    ]
+    [applyLightingForScene, avatarConfig, clearAllRemotePlayers, rebuildPlayerAndPet]
   );
 
   // =========================================================================
@@ -1236,7 +1209,6 @@ export default function App() {
     setCurrentTownId('mossoro');
     applyLightingForScene('street', weatherRef.current);
     rebuildPlayerAndPet(avatarConfig, 'street');
-    eng.npcs = spawnNpcsForScene(scene, 'street');
 
     const onContextLost = (e: Event) => {
       e.preventDefault();
@@ -1391,20 +1363,6 @@ export default function App() {
             const rp = eng.remotePlayers.get(String(obj.userData.remotePlayerId));
             if (rp) {
               setSelectedNpc(remoteToCardTemplate(rp));
-              return;
-            }
-          }
-        }
-
-        const npcMeshes = eng.npcs.map((n) => n.mesh);
-        const npcHits = _raycaster.intersectObjects(npcMeshes, true);
-        if (npcHits.length > 0) {
-          let obj: THREE.Object3D | null = npcHits[0].object;
-          while (obj && !obj.userData.npcId) obj = obj.parent;
-          if (obj?.userData?.npcId) {
-            const found = eng.npcs.find((n) => n.template.id === obj?.userData?.npcId);
-            if (found) {
-              setSelectedNpc(found.template);
               return;
             }
           }
@@ -1700,67 +1658,7 @@ export default function App() {
         animatePet(eng.petMesh, petMoving, dt, elapsed);
       }
 
-      // 2. NPCs AI & Animations (affected by wind outdoors!)
-      eng.npcs.forEach((n) => {
-        if (n.speechTimer > 0) {
-          n.speechTimer -= dt;
-          if (n.speechTimer <= 0) {
-            if (n.speechText) {
-              n.speechText = '';
-              n.speechTimer = 4 + Math.random() * 6;
-            } else {
-              const phrases = n.template.phrases;
-              n.speechText = phrases[Math.floor(Math.random() * phrases.length)];
-              n.speechTimer = 4.2;
-            }
-          }
-        }
-
-        let npcMoving = false;
-        if (n.emote === 'none') {
-          if (n.target) {
-            const dx = n.target.x - n.pos.x;
-            const dz = n.target.z - n.pos.z;
-            const dist = Math.hypot(dx, dz);
-            if (dist < 0.3) {
-              n.target = null;
-              n.waitTimer = 2 + Math.random() * 4;
-            } else {
-              n.pos.x += (dx / dist) * 2.4 * dt;
-              n.pos.z += (dz / dist) * 2.4 * dt;
-              n.mesh.rotation.y = Math.atan2(dx, dz);
-              npcMoving = true;
-            }
-          } else {
-            n.waitTimer -= dt;
-            if (n.waitTimer <= 0) {
-              n.target = new THREE.Vector3(
-                n.homePos.x + (Math.random() - 0.5) * n.roamRadius * 1.4,
-                0,
-                n.homePos.z + (Math.random() - 0.5) * n.roamRadius * 1.4
-              );
-            }
-          }
-        }
-        resolveCollisions(n.pos);
-        n.mesh.position.copy(n.pos);
-        animateAvatar(
-          n.mesh,
-          {
-            emote: n.emote,
-            isMoving: npcMoving,
-            hasDrink: n.hasDrink,
-            heldItem: n.heldItem,
-            windStrength: wind.strength,
-            windSwayX: wind.x,
-            windSwayZ: wind.z,
-          },
-          dt,
-          elapsed
-        );
-      });
-
-      // 2A. Real Connected Multiplayer Players
+      // 2. Real Connected Multiplayer Players (100% real people!)
       eng.remotePlayers.forEach((rp) => {
         if (rp.speechTimer > 0) {
           rp.speechTimer -= dt;
@@ -1915,11 +1813,6 @@ export default function App() {
         }
         eng.remotePlayers.forEach((rp) => {
           if (DANCE_ID_SET.has(rp.emote) && isStageZone(rp.pos.x, rp.pos.z)) {
-            dancersOnStage += 1;
-          }
-        });
-        eng.npcs.forEach((n) => {
-          if (DANCE_ID_SET.has(n.emote) && isStageZone(n.pos.x, n.pos.z)) {
             dancersOnStage += 1;
           }
         });
@@ -2121,17 +2014,6 @@ export default function App() {
           true,
           eng.profilePhotoUrl
         );
-        eng.npcs.forEach((n) => {
-          projectHead(
-            n.pos,
-            2.05,
-            n.template.id,
-            n.template.name,
-            n.template.flag,
-            n.speechText,
-            false
-          );
-        });
         eng.remotePlayers.forEach((rp) => {
           const rHeadY = (rp.mountMesh ? 1.0 : 0) + 2.08;
           projectHead(
@@ -2217,7 +2099,8 @@ export default function App() {
       eng.playerMesh = null;
       eng.mountMesh = null;
       eng.petMesh = null;
-      eng.npcs = [];
+      eng.remotePlayers.clear();
+      eng.remoteAvatarSignatures.clear();
     };
     // Initialize once when entering 'world'
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -2251,167 +2134,180 @@ export default function App() {
   useEffect(() => {
     if (screen !== 'world') return;
     rebuildPlayerAndPet(avatarConfig, currentSceneId);
-    mpRef.current?.sendAvatarUpdate(profile, avatarConfig);
-  }, [avatarConfig, currentSceneId, screen, rebuildPlayerAndPet, profile]);
+    void mpRef.current?.sendAvatarUpdate(profile, avatarConfig, socialStatus);
+  }, [avatarConfig, currentSceneId, screen, rebuildPlayerAndPet, profile, socialStatus]);
 
-  // Real-time WebSocket Multiplayer Connection
+  // Real-Time Firebase Firestore Multiplayer Connection (Works on Vercel & everywhere!)
   useEffect(() => {
-    if (screen !== 'world') return;
-    const mp = new MultiplayerClient({
-      onWelcome: (data) => {
-        setOnlineCount(data.onlineCount);
-        setSeasonalEvent(data.event);
-        engineRef.current.eventActive = Boolean(data.event?.active);
-        clearAllRemotePlayers();
-        data.players.forEach((p) => upsertRemotePlayerMesh(p));
-      },
-      onOnlineCount: (count) => setOnlineCount(count),
-      onRoomState: (_room, list) => {
-        clearAllRemotePlayers();
-        list.forEach((p) => upsertRemotePlayerMesh(p));
-      },
-      onPlayerJoined: (p) => {
-        upsertRemotePlayerMesh(p);
-        addChatMessage(
-          currentSceneIdRef.current,
-          'Moscool',
-          `🟢 ${p.profile?.name || 'Alguém'} chegou na praça!`,
-          true
-        );
-      },
-      onPlayerLeft: (id) => removeRemotePlayerMesh(id),
-      onPlayerMoved: (m) => {
-        const rp = engineRef.current.remotePlayers.get(m.id);
-        if (!rp) return;
-        rp.targetPos.set(m.x, 0, m.z);
-        rp.targetRotY = m.rotY;
-        rp.emote = m.emote;
-        rp.hasDrink = m.hasDrink;
-        rp.isMoving = m.isMoving;
-        rp.isSprinting = m.isSprinting;
-      },
-      onPlayerUpdated: (p) => upsertRemotePlayerMesh(p),
-      onChatMsg: (senderId, senderName, text) => {
-        const rp = engineRef.current.remotePlayers.get(senderId);
-        if (rp) {
-          rp.speechText = text;
-          rp.speechTimer = 4.6;
-          // Detect simultaneous cachaça drinking with a real online player!
-          const matchedDrink = BOTECO_DRINKS.slice(0, 3).find((d) =>
-            text.toLowerCase().includes(d.shortLabel.toLowerCase())
-          );
-          const recentlySipped = Date.now() - lastCachacaSipAtRef.current < 9000;
-          if (
-            matchedDrink &&
-            rp.pos.distanceTo(engineRef.current.playerPos) < 18 &&
-            (recentlySipped || text.toLowerCase().includes('rodada'))
-          ) {
-            triggerGroupToastCelebration(
-              matchedDrink,
-              [engineRef.current.playerPos.clone(), rp.pos.clone()],
-              2
+    if (screen !== 'world' || !authUser) return;
+    const myUid = authUser.uid;
+
+    const mp = new FirebaseMultiplayerClient(myUid, {
+      onOnlinePlayersChanged: (allOthers, roomOthers, totalOnline) => {
+        setOnlineCount(totalOnline);
+        setAllOnlinePlayers(allOthers);
+
+        const eng = engineRef.current;
+        const activeRoomIds = new Set(roomOthers.map((p) => p.id));
+
+        // Remove players who left this room or disconnected
+        Array.from(eng.remotePlayers.keys()).forEach((existingId) => {
+          if (!activeRoomIds.has(existingId)) {
+            removeRemotePlayerMesh(existingId);
+          }
+        });
+
+        // Spawn or smoothly update real players in this room
+        roomOthers.forEach((p) => {
+          const isNew = !eng.remotePlayers.has(p.id);
+          upsertRemotePlayerMesh(p);
+          if (isNew) {
+            addChatMessage(
+              currentSceneIdRef.current,
+              'Moscool',
+              `🟢 ${p.profile.name || 'Alguém'} entrou aqui!`,
+              true
             );
           }
+        });
+      },
+      onRoomChatMessage: (msg) => {
+        if (msg.isLive && msg.senderId !== myUid) {
+          const rp = engineRef.current.remotePlayers.get(msg.senderId);
+          if (rp) {
+            rp.speechText = msg.text;
+            rp.speechTimer = 4.6;
+            const matchedDrink = BOTECO_DRINKS.slice(0, 3).find((d) =>
+              msg.text.toLowerCase().includes(d.shortLabel.toLowerCase())
+            );
+            const recentlySipped = Date.now() - lastCachacaSipAtRef.current < 9000;
+            if (
+              matchedDrink &&
+              rp.pos.distanceTo(engineRef.current.playerPos) < 18 &&
+              (recentlySipped || msg.text.toLowerCase().includes('rodada'))
+            ) {
+              triggerGroupToastCelebration(
+                matchedDrink,
+                [engineRef.current.playerPos.clone(), rp.pos.clone()],
+                2
+              );
+            }
+          }
+          if (msg.kind === 'dance') {
+            engineRef.current.particles?.spawnBurst(engineRef.current.playerPos, 'music', 16);
+            if (currentSceneIdRef.current === 'estacao') {
+              _fireworkPos.set(0, 8.8, -14.2);
+              engineRef.current.particles?.spawnBurst(_fireworkPos, 'firework', 24);
+              soundscape.playFireworkSfx();
+            }
+          }
         }
-        addChatMessage(currentSceneIdRef.current, `🟢 ${senderName}`, text);
-      },
-      onSyncDance: (_senderId, senderName, danceId) => {
         addChatMessage(
           currentSceneIdRef.current,
-          'Palco',
-          `💃 ${senderName} puxou um passo sincronizado (${danceId})!`,
-          true
-        );
-        engineRef.current.particles?.spawnBurst(engineRef.current.playerPos, 'music', 16);
-        if (currentSceneIdRef.current === 'estacao') {
-          _fireworkPos.set(0, 8.8, -14.2);
-          engineRef.current.particles?.spawnBurst(_fireworkPos, 'firework', 26);
-          soundscape.playFireworkSfx();
-        }
-      },
-      onPokeReceived: (fromId, fromName) => {
-        soundscape.playPokeSfx();
-        engineRef.current.particles?.spawnBurst(engineRef.current.playerPos, 'sparkle', 18);
-        engineRef.current.playerSpeech = { text: `👉 ${fromName} me cutucou! 😂`, timer: 3.4 };
-        addChatMessage(currentSceneIdRef.current, 'Social', `👉 ${fromName} te cutucou!`, true);
-        setPrivateChats((prev) => ({
-          ...prev,
-          [fromId]: [
-            ...(prev[fromId] || []).slice(-45),
-            {
-              id: `poke_in_${Date.now()}`,
-              sender: 'system',
-              senderName: 'Sistema',
-              timestamp: nowTimeStr(),
-              kind: 'poke',
-              text: `👉 ${fromName} te cutucou ao vivo!`,
-            },
-          ],
-        }));
-      },
-      onFriendRequestReceived: (fromId, fromName) => {
-        soundscape.playCoinSfx();
-        setIncomingFriendReq({ fromId, fromName });
-        addChatMessage(currentSceneIdRef.current, 'Amizade', `🤝 ${fromName} pediu sua amizade!`, true);
-      },
-      onFriendAccepted: (fromId, fromName) => {
-        setPendingFriends((prev) => prev.filter((id) => id !== fromId));
-        setFriends((prev) => (prev.includes(fromId) ? prev : [...prev, fromId]));
-        soundscape.playWinFanfare();
-        addChatMessage(
-          currentSceneIdRef.current,
-          'Amizade',
-          `🤝 ${fromName} aceitou sua amizade!`,
-          true
+          msg.senderId === myUid ? msg.senderName : `🟢 ${msg.senderName}`,
+          msg.text
         );
       },
-      onDmReceived: (fromId, fromName, message) => {
-        soundscape.playPokeSfx();
-        const incoming: PrivateMessage = { ...message, sender: 'npc', senderName: fromName };
-        setPrivateChats((prev) => ({
-          ...prev,
-          [fromId]: [...(prev[fromId] || []).slice(-45), incoming],
-        }));
-        setUnreadPrivate((u) => ({ ...u, [fromId]: (u[fromId] || 0) + 1 }));
-        addChatMessage(
-          currentSceneIdRef.current,
-          'Privado',
-          `🔒 Nova mensagem privada de ${fromName}!`,
-          true
-        );
-      },
-      onDmViewOnceOpened: (fromId, messageId) => {
-        setPrivateChats((prev) => ({
-          ...prev,
-          [fromId]: (prev[fromId] || []).map((m) =>
-            m.id === messageId ? { ...m, viewed: true, imageUrl: undefined } : m
-          ),
-        }));
-      },
-      onEventState: (evt, justStarted) => {
-        setSeasonalEvent(evt);
-        engineRef.current.eventActive = Boolean(evt?.active);
-        if (justStarted && evt) {
+      onInteractionReceived: (evt) => {
+        const eng = engineRef.current;
+        if (evt.kind === 'poke') {
+          soundscape.playPokeSfx();
+          eng.particles?.spawnBurst(eng.playerPos, 'sparkle', 18);
+          eng.playerSpeech = { text: `👉 ${evt.fromName} me cutucou! 😂`, timer: 3.6 };
+          addChatMessage(currentSceneIdRef.current, 'Social', `👉 ${evt.fromName} te cutucou ao vivo!`, true);
+        } else if (evt.kind === 'hug') {
+          soundscape.playCoinSfx();
+          setPlayerEmote('hug');
+          eng.particles?.spawnBurst(eng.playerPos, 'heart', 22);
+          eng.playerSpeech = { text: `🤗 Abraço de ${evt.fromName}! ❤️`, timer: 3.8 };
+          addChatMessage(currentSceneIdRef.current, 'Social', `🤗 ${evt.fromName} te deu um abraço!`, true);
+          window.setTimeout(() => {
+            setPlayerEmote((cur) => (cur === 'hug' ? 'none' : cur));
+          }, 2800);
+        } else if (evt.kind === 'drink') {
+          const drink = BOTECO_DRINKS.find((d) => d.id === evt.payload) || BOTECO_DRINKS[0];
+          const rp = eng.remotePlayers.get(evt.fromId);
+          const positions = rp ? [eng.playerPos.clone(), rp.pos.clone()] : [eng.playerPos.clone()];
+          triggerGroupToastCelebration(drink, positions, Math.max(2, positions.length));
+          eng.playerSpeech = { text: `🥃 TIM-TIM com ${evt.fromName}! ✨`, timer: 4.0 };
+          addChatMessage(
+            currentSceneIdRef.current,
+            'Brinde',
+            `🥃✨ ${evt.fromName} brindou ${drink.label} com você! Tim-tim!`,
+            true
+          );
+        } else if (evt.kind === 'dance') {
+          soundscape.playCoinSfx();
+          const danceEmote = (evt.payload as EmoteId) || 'forro';
+          setPlayerEmote(DANCE_ID_SET.has(danceEmote) ? danceEmote : 'forro');
+          eng.particles?.spawnBurst(eng.playerPos, 'music', 20);
+          eng.playerSpeech = { text: `💃 Dançando com ${evt.fromName}! 🪗`, timer: 3.8 };
+          addChatMessage(
+            currentSceneIdRef.current,
+            'Dança',
+            `💃 ${evt.fromName} te puxou pra dançar!`,
+            true
+          );
+        } else if (evt.kind === 'match') {
+          soundscape.playWinFanfare();
+          eng.particles?.spawnBurst(eng.playerPos, 'heart', 24);
+          eng.playerSpeech = { text: `❤️ ${evt.fromName} deu Match em mim!`, timer: 4.0 };
+          addChatMessage(
+            currentSceneIdRef.current,
+            'Match',
+            `❤️ ${evt.fromName} deu Match com você! Chama no privado!`,
+            true
+          );
+        } else if (evt.kind === 'friend_request') {
+          soundscape.playCoinSfx();
+          setIncomingFriendReq({ fromId: evt.fromId, fromName: evt.fromName });
+          addChatMessage(
+            currentSceneIdRef.current,
+            'Amizade',
+            `🤝 ${evt.fromName} pediu sua amizade!`,
+            true
+          );
+        } else if (evt.kind === 'friend_accept') {
+          setPendingFriends((prev) => prev.filter((id) => id !== evt.fromId));
+          setFriends((prev) => (prev.includes(evt.fromId) ? prev : [...prev, evt.fromId]));
           soundscape.playWinFanfare();
           addChatMessage(
             currentSceneIdRef.current,
-            evt.title,
-            `${evt.emoji} ${evt.title} COMEÇOU! ${evt.subtitle}`,
+            'Amizade',
+            `🤝 ${evt.fromName} aceitou sua amizade!`,
             true
           );
-          engineRef.current.npcs.forEach((n) => {
-            n.emote = evt.eventId === 'cidade_junina' ? 'quadrilha' : 'forro';
-          });
         }
       },
-      onLeaderboardUpdate: () => {},
+      onDmThreadsChanged: (threads) => {
+        setDmThreads(threads);
+        const prevMap = lastThreadUpdatedRef.current;
+        const isFirstSync = Object.keys(prevMap).length === 0;
+        threads.forEach((t) => {
+          const prevTs = prevMap[t.threadId] || 0;
+          if (!isFirstSync && t.updatedAtMs > prevTs && t.lastSenderId !== myUid) {
+            if (activePrivateIdRef.current !== t.otherUid) {
+              soundscape.playPokeSfx();
+              setUnreadPrivate((u) => ({ ...u, [t.otherUid]: (u[t.otherUid] || 0) + 1 }));
+              addChatMessage(
+                currentSceneIdRef.current,
+                'Privado',
+                `🔒 Nova mensagem privada de ${t.lastSenderName}!`,
+                true
+              );
+            }
+          }
+          prevMap[t.threadId] = t.updatedAtMs;
+        });
+      },
     });
 
     mpRef.current = mp;
-    mp.connect({
+    void mp.connect({
       room: currentSceneIdRef.current,
       profile,
       avatar: avatarConfig,
+      socialStatus,
       x: engineRef.current.playerPos.x,
       z: engineRef.current.playerPos.z,
       rotY: engineRef.current.playerRotY,
@@ -2420,10 +2316,21 @@ export default function App() {
     return () => {
       mp.disconnect();
       mpRef.current = null;
+      clearAllRemotePlayers();
       soundscape.setEnabled(false);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [screen]);
+  }, [screen, authUser?.uid]);
+
+  // Live subscription for the currently opened Private Chat modal
+  useEffect(() => {
+    if (!activePrivateNpc || !mpRef.current) return;
+    const otherId = activePrivateNpc.id;
+    const unsub = mpRef.current.subscribeDmMessages(otherId, (msgs) => {
+      setPrivateChats((prev) => ({ ...prev, [otherId]: msgs }));
+    });
+    return unsub;
+  }, [activePrivateNpc]);
 
   // Sync Weather Lighting
   useEffect(() => {
@@ -2477,281 +2384,117 @@ export default function App() {
       const txt = slurDrunkText(rawTxt, eng.drunkLevel);
       eng.playerSpeech = { text: txt, timer: 4.8 };
       addChatMessage(currentSceneId, profile.name || 'Você', txt);
-      mpRef.current?.sendChat(txt);
+      void mpRef.current?.sendChat(txt, 'chat');
       setChatInput('');
-
-      const nearbyNpc = eng.npcs.find((n) => n.pos.distanceTo(eng.playerPos) < 14);
-      if (nearbyNpc) {
-        window.setTimeout(() => {
-          const reply =
-            eng.drunkLevel >= 65 && Math.random() < 0.6
-              ? 'Kkkkkk eita que tu já tomou todas de cachaça hein! 🥴🥃'
-              : nearbyNpc.template.phrases[
-                  Math.floor(Math.random() * nearbyNpc.template.phrases.length)
-                ];
-          nearbyNpc.speechText = reply;
-          nearbyNpc.speechTimer = 4.2;
-          addChatMessage(currentSceneId, nearbyNpc.template.name, reply);
-        }, 850);
-      }
     }
 
     chatInputRef.current?.blur();
   };
 
-  const getFriendStatus = (npcId: string): FriendStatus => {
-    if (friends.includes(npcId)) return 'friends';
-    if (pendingFriends.includes(npcId)) return 'pending';
+  const getFriendStatus = (playerId: string): FriendStatus => {
+    if (friends.includes(playerId)) return 'friends';
+    if (pendingFriends.includes(playerId)) return 'pending';
     return 'none';
   };
 
-  const appendPrivateMsg = useCallback((npcId: string, msg: PrivateMessage) => {
-    setPrivateChats((prev) => ({
-      ...prev,
-      [npcId]: [...(prev[npcId] || []).slice(-45), msg],
-    }));
-  }, []);
-
   const triggerPokeNpc = useCallback(
-    (npc: NpcTemplate) => {
+    (target: NpcTemplate) => {
       const eng = engineRef.current;
-      const isReal = npc.id.startsWith('plr_');
       soundscape.playPokeSfx();
-      const npcObj = eng.npcs.find((n) => n.template.id === npc.id);
-      setPokesByNpc((prev) => ({ ...prev, [npc.id]: (prev[npc.id] || 0) + 1 }));
-      eng.playerSpeech = { text: `Cutuquei ${npc.name}! 👉😄`, timer: 3.2 };
-
-      appendPrivateMsg(npc.id, {
-        id: `poke_${Date.now()}_${Math.random()}`,
-        sender: 'system',
-        senderName: 'Sistema',
-        timestamp: nowTimeStr(),
+      const rp = eng.remotePlayers.get(target.id);
+      if (rp) {
+        eng.particles?.spawnBurst(rp.pos, 'sparkle', 16);
+      }
+      setPokesByNpc((prev) => ({ ...prev, [target.id]: (prev[target.id] || 0) + 1 }));
+      eng.playerSpeech = { text: `Cutuquei ${target.name}! 👉😄`, timer: 3.2 };
+      void mpRef.current?.sendInteraction(target.id, 'poke');
+      void mpRef.current?.sendDmMessage(target.id, {
         kind: 'poke',
-        text: `👉 Você cutucou ${npc.name}!`,
+        text: `👉 ${profile.name || 'Você'} cutucou ${target.name}!`,
       });
-
-      if (isReal) {
-        mpRef.current?.sendPoke(npc.id);
-        addChatMessage(currentSceneId, 'Social', `👉 Você cutucou ${npc.name} ao vivo!`, true);
-        return;
-      }
-
-      if (npcObj) {
-        eng.particles?.spawnBurst(npcObj.pos, 'sparkle', 16);
-        npcObj.emote = 'surprised';
-        npcObj.speechText = 'Ei!! Me cutucou foi? 😂👉';
-        npcObj.speechTimer = 3.6;
-        window.setTimeout(() => {
-          if (npcObj) npcObj.emote = 'laugh';
-        }, 1200);
-        window.setTimeout(() => {
-          if (npcObj) npcObj.emote = 'none';
-        }, 3200);
-      }
-
-      addChatMessage(currentSceneId, 'Social', `👉 Você cutucou ${npc.name}!`, true);
-
-      window.setTimeout(() => {
-        appendPrivateMsg(npc.id, {
-          id: `pokeback_${Date.now()}_${Math.random()}`,
-          sender: 'system',
-          senderName: 'Sistema',
-          timestamp: nowTimeStr(),
-          kind: 'poke',
-          text: `👉 ${npc.name} te cutucou de volta! 😄`,
-        });
-      }, 1700);
+      addChatMessage(currentSceneId, 'Social', `👉 Você cutucou ${target.name} ao vivo!`, true);
     },
-    [addChatMessage, appendPrivateMsg, currentSceneId]
+    [addChatMessage, currentSceneId, profile.name]
   );
 
   const requestFriendNpc = useCallback(
-    (npc: NpcTemplate) => {
-      if (friends.includes(npc.id) || pendingFriends.includes(npc.id)) return;
-      const isReal = npc.id.startsWith('plr_');
-      setPendingFriends((prev) => [...prev, npc.id]);
+    (target: NpcTemplate) => {
+      if (friends.includes(target.id) || pendingFriends.includes(target.id)) return;
+      setPendingFriends((prev) => [...prev, target.id]);
       const eng = engineRef.current;
-      const npcObj = eng.npcs.find((n) => n.template.id === npc.id);
-      eng.playerSpeech = { text: `Mandei pedido de amizade pra ${npc.name}! 🤝`, timer: 3.2 };
-      addChatMessage(currentSceneId, 'Amizade', `📨 Pedido de amizade enviado para ${npc.name}...`, true);
-
-      if (isReal) {
-        mpRef.current?.sendFriendRequest(npc.id);
-        return;
-      }
-
-      window.setTimeout(() => {
-        setPendingFriends((prev) => prev.filter((id) => id !== npc.id));
-        setFriends((prev) => (prev.includes(npc.id) ? prev : [...prev, npc.id]));
-        if (npcObj) {
-          eng.particles?.spawnBurst(npcObj.pos, 'heart', 18);
-          npcObj.emote = 'happy';
-          npcObj.speechText = 'Aceitei sua amizade! 🤝✨';
-          npcObj.speechTimer = 4.2;
-          window.setTimeout(() => {
-            if (npcObj) npcObj.emote = 'none';
-          }, 3000);
-        }
-        appendPrivateMsg(npc.id, {
-          id: `fr_${Date.now()}`,
-          sender: 'system',
-          senderName: 'Sistema',
-          timestamp: nowTimeStr(),
-          kind: 'poke',
-          text: `🤝 ${npc.name} aceitou seu pedido de amizade!`,
-        });
-        addChatMessage(
-          currentSceneId,
-          'Amizade',
-          `🤝 ${npc.name} aceitou seu pedido de amizade no Moscool!`,
-          true
-        );
-      }, 1500);
+      eng.playerSpeech = { text: `Mandei pedido de amizade pra ${target.name}! 🤝`, timer: 3.2 };
+      addChatMessage(currentSceneId, 'Amizade', `📨 Pedido de amizade enviado para ${target.name}...`, true);
+      void mpRef.current?.sendInteraction(target.id, 'friend_request');
     },
-    [addChatMessage, appendPrivateMsg, currentSceneId, friends, pendingFriends]
-  );
-
-  const scheduleNpcPrivateReply = useCallback(
-    (npc: NpcTemplate, triggerKind: 'text' | 'voice' | 'photo') => {
-      if (npc.id.startsWith('plr_')) return;
-      window.setTimeout(() => {
-        const roll = Math.random();
-        if (triggerKind === 'photo' || roll < 0.25) {
-          appendPrivateMsg(npc.id, {
-            id: `npc_photo_${Date.now()}_${Math.random()}`,
-            sender: 'npc',
-            senderName: npc.name,
-            timestamp: nowTimeStr(),
-            kind: 'photo',
-            imageUrl: createNpcPostcardDataUrl(npc.name),
-            viewOnce: true,
-            viewed: false,
-          });
-        } else if (triggerKind === 'voice' || roll < 0.55) {
-          appendPrivateMsg(npc.id, {
-            id: `npc_voice_${Date.now()}_${Math.random()}`,
-            sender: 'npc',
-            senderName: npc.name,
-            timestamp: nowTimeStr(),
-            kind: 'voice',
-            audioDuration: 2 + Math.floor(Math.random() * 3),
-            isSynthVoice: true,
-          });
-        } else {
-          const reply = npc.phrases[Math.floor(Math.random() * npc.phrases.length)];
-          appendPrivateMsg(npc.id, {
-            id: `npc_txt_${Date.now()}_${Math.random()}`,
-            sender: 'npc',
-            senderName: npc.name,
-            timestamp: nowTimeStr(),
-            kind: 'text',
-            text: reply,
-          });
-        }
-      }, 1050);
-    },
-    [appendPrivateMsg]
+    [addChatMessage, currentSceneId, friends, pendingFriends]
   );
 
   const handleSendPrivateText = useCallback(
     (rawTxt: string) => {
       if (!activePrivateNpc) return;
       const txt = slurDrunkText(rawTxt, engineRef.current.drunkLevel);
-      const msg: PrivateMessage = {
-        id: `me_txt_${Date.now()}_${Math.random()}`,
-        sender: 'me',
-        senderName: profile.name || 'Você',
-        timestamp: nowTimeStr(),
+      void mpRef.current?.sendDmMessage(activePrivateNpc.id, {
         kind: 'text',
         text: txt,
-      };
-      appendPrivateMsg(activePrivateNpc.id, msg);
-      if (activePrivateNpc.id.startsWith('plr_')) {
-        mpRef.current?.sendDm(activePrivateNpc.id, msg);
-      } else {
-        scheduleNpcPrivateReply(activePrivateNpc, 'text');
-      }
+      });
     },
-    [activePrivateNpc, appendPrivateMsg, profile.name, scheduleNpcPrivateReply]
+    [activePrivateNpc]
   );
 
   const handleSendPrivateVoice = useCallback(
     (audioUrl: string | undefined, durationSec: number, isSynth: boolean) => {
       if (!activePrivateNpc) return;
-      const msg: PrivateMessage = {
-        id: `me_voice_${Date.now()}_${Math.random()}`,
-        sender: 'me',
-        senderName: profile.name || 'Você',
-        timestamp: nowTimeStr(),
-        kind: 'voice',
-        audioUrl,
-        audioDuration: durationSec,
-        isSynthVoice: isSynth,
-      };
-      appendPrivateMsg(activePrivateNpc.id, msg);
-      if (activePrivateNpc.id.startsWith('plr_')) {
-        if (audioUrl && audioUrl.startsWith('blob:')) {
-          fetch(audioUrl)
-            .then((r) => r.blob())
-            .then((blob) => {
-              const reader = new FileReader();
-              reader.onloadend = () => {
-                mpRef.current?.sendDm(activePrivateNpc.id, {
-                  ...msg,
-                  audioUrl: typeof reader.result === 'string' ? reader.result : undefined,
-                });
-              };
-              reader.readAsDataURL(blob);
-            })
-            .catch(() => mpRef.current?.sendDm(activePrivateNpc.id, msg));
-        } else {
-          mpRef.current?.sendDm(activePrivateNpc.id, msg);
-        }
+      const targetId = activePrivateNpc.id;
+      if (audioUrl && audioUrl.startsWith('blob:')) {
+        fetch(audioUrl)
+          .then((r) => r.blob())
+          .then((blob) => {
+            const reader = new FileReader();
+            reader.onloadend = () => {
+              const dataStr = typeof reader.result === 'string' ? reader.result : undefined;
+              void mpRef.current?.sendDmMessage(targetId, {
+                kind: 'voice',
+                audioUrl: dataStr && dataStr.length <= 238000 ? dataStr : undefined,
+                audioDuration: durationSec,
+                isSynthVoice: isSynth || !dataStr || dataStr.length > 238000,
+              });
+            };
+            reader.readAsDataURL(blob);
+          })
+          .catch(() => {
+            void mpRef.current?.sendDmMessage(targetId, {
+              kind: 'voice',
+              audioDuration: durationSec,
+              isSynthVoice: true,
+            });
+          });
       } else {
-        scheduleNpcPrivateReply(activePrivateNpc, 'voice');
+        void mpRef.current?.sendDmMessage(targetId, {
+          kind: 'voice',
+          audioDuration: durationSec,
+          isSynthVoice: true,
+        });
       }
     },
-    [activePrivateNpc, appendPrivateMsg, profile.name, scheduleNpcPrivateReply]
+    [activePrivateNpc]
   );
 
   const handleSendPrivatePhoto = useCallback(
     (imageUrl: string, viewOnce: boolean) => {
       if (!activePrivateNpc) return;
-      const msg: PrivateMessage = {
-        id: `me_photo_${Date.now()}_${Math.random()}`,
-        sender: 'me',
-        senderName: profile.name || 'Você',
-        timestamp: nowTimeStr(),
+      void mpRef.current?.sendDmMessage(activePrivateNpc.id, {
         kind: 'photo',
         imageUrl,
         viewOnce,
-        viewed: false,
-      };
-      appendPrivateMsg(activePrivateNpc.id, msg);
-      if (activePrivateNpc.id.startsWith('plr_')) {
-        mpRef.current?.sendDm(activePrivateNpc.id, msg);
-      } else {
-        scheduleNpcPrivateReply(activePrivateNpc, 'photo');
-      }
+      });
     },
-    [activePrivateNpc, appendPrivateMsg, profile.name, scheduleNpcPrivateReply]
+    [activePrivateNpc]
   );
 
   const handleConsumeViewOnce = useCallback(
     (msgId: string) => {
       if (!activePrivateNpc) return;
-      setPrivateChats((prev) => {
-        const list = prev[activePrivateNpc.id] || [];
-        return {
-          ...prev,
-          [activePrivateNpc.id]: list.map((m) =>
-            m.id === msgId ? { ...m, viewed: true, imageUrl: undefined } : m
-          ),
-        };
-      });
-      if (activePrivateNpc.id.startsWith('plr_')) {
-        mpRef.current?.sendDmViewOnceOpened(activePrivateNpc.id, msgId);
-      }
+      void mpRef.current?.consumeDmViewOnce(activePrivateNpc.id, msgId);
     },
     [activePrivateNpc]
   );
@@ -2810,7 +2553,7 @@ export default function App() {
   const handleNpcAction = (action: SocialCardAction) => {
     if (!selectedNpc) return;
     const eng = engineRef.current;
-    const npcObj = eng.npcs.find((n) => n.template.id === selectedNpc.id);
+    const rp = eng.remotePlayers.get(selectedNpc.id);
 
     if (action === 'private_chat') {
       const target = selectedNpc;
@@ -2824,16 +2567,9 @@ export default function App() {
     } else if (action === 'hug') {
       setPlayerEmote('hug');
       eng.particles?.spawnBurst(eng.playerPos, 'heart', 18);
+      if (rp) eng.particles?.spawnBurst(rp.pos, 'heart', 18);
       eng.playerSpeech = { text: `Abraço apertado em ${selectedNpc.name}! 🤗❤️`, timer: 3.4 };
-      if (npcObj) {
-        npcObj.emote = 'hug';
-        eng.particles?.spawnBurst(npcObj.pos, 'heart', 18);
-        npcObj.speechText = 'Awnn que abraço bom! 🤗✨';
-        npcObj.speechTimer = 3.8;
-        window.setTimeout(() => {
-          if (npcObj) npcObj.emote = 'none';
-        }, 2800);
-      }
+      void mpRef.current?.sendInteraction(selectedNpc.id, 'hug');
       addChatMessage(
         currentSceneId,
         profile.name || 'Você',
@@ -2842,34 +2578,15 @@ export default function App() {
       setSelectedNpc(null);
     } else if (action === 'match') {
       if (!matches.includes(selectedNpc.id)) setMatches((m) => [...m, selectedNpc.id]);
-      if (npcObj) {
-        eng.particles?.spawnBurst(npcObj.pos, 'heart', 20);
-        npcObj.emote = 'love';
-        npcObj.speechText = 'Deu Match! ❤️ Chama no privado!';
-        npcObj.speechTimer = 4.5;
-        window.setTimeout(() => {
-          if (npcObj) npcObj.emote = 'none';
-        }, 3500);
-      }
+      if (rp) eng.particles?.spawnBurst(rp.pos, 'heart', 20);
+      void mpRef.current?.sendInteraction(selectedNpc.id, 'match');
       addChatMessage(currentSceneId, 'Social', `❤️ Você deu Match com ${selectedNpc.name}!`, true);
     } else if (action === 'drink') {
       const randDrink = BOTECO_DRINKS[Math.floor(Math.random() * 3)]; // Ypióca, Pitú or 51!
       consumeBotecoItem(randDrink, true);
       const positions: THREE.Vector3[] = [eng.playerPos.clone()];
-      if (npcObj) {
-        npcObj.hasDrink = true;
-        npcObj.heldItem = randDrink.id;
-        npcObj.emote = 'toast';
-        npcObj.speechText = `TIM-TIM! Valeu pela ${randDrink.shortLabel}! 🥃✨`;
-        npcObj.speechTimer = 4.5;
-        positions.push(npcObj.pos.clone());
-        window.setTimeout(() => {
-          if (npcObj) npcObj.emote = 'drink_gulp';
-        }, 1450);
-        window.setTimeout(() => {
-          if (npcObj) npcObj.emote = 'none';
-        }, 3000);
-      }
+      if (rp) positions.push(rp.pos.clone());
+      void mpRef.current?.sendInteraction(selectedNpc.id, 'drink', randDrink.id);
       triggerGroupToastCelebration(randDrink, positions, Math.max(2, positions.length));
       addChatMessage(
         currentSceneId,
@@ -2879,11 +2596,13 @@ export default function App() {
       setSelectedNpc(null);
     } else if (action === 'dance') {
       setPlayerEmote('forro');
-      if (npcObj) {
-        npcObj.emote = 'forro';
-        npcObj.speechText = 'Bora dançar um forró! 🪗';
-        npcObj.speechTimer = 4;
-      }
+      void mpRef.current?.sendInteraction(selectedNpc.id, 'dance', 'forro');
+      eng.particles?.spawnBurst(eng.playerPos, 'music', 16);
+      addChatMessage(
+        currentSceneId,
+        profile.name || 'Você',
+        `🪗 Puxou ${selectedNpc.name} para dançar forró!`
+      );
       setSelectedNpc(null);
     }
   };
@@ -2895,15 +2614,7 @@ export default function App() {
       eng.playerPos.set(0, 1.0, -14.2);
       eng.playerRotY = 0;
       setPlayerEmote('forro');
-      mpRef.current?.sendSyncDance('forro');
-      eng.npcs.slice(0, 3).forEach((n, idx) => {
-        n.pos.set(idx === 0 ? -3.0 : idx === 1 ? 3.0 : 5.4, 1.0, -13.9);
-        n.mesh.position.copy(n.pos);
-        n.mesh.rotation.y = 0;
-        n.emote = idx % 2 === 0 ? 'forro' : 'piseiro';
-        n.speechText = idx === 0 ? 'Estrobo e fogos no palco! ⚡🎆' : 'Bora dançar junto! 🪗🔥';
-        n.speechTimer = 4.2;
-      });
+      void mpRef.current?.sendChat('💃 Subiu no Palco da Estação puxando um forró!', 'dance');
       eng.particles?.spawnBurst(eng.playerPos, 'confetti', 36);
       _fireworkPos.set(0, 8.6, -14.2);
       eng.particles?.spawnBurst(_fireworkPos, 'firework', 28);
@@ -2911,7 +2622,7 @@ export default function App() {
       addChatMessage(
         'estacao',
         'Palco',
-        '⚡🎆 SHOW NO PALCO! Luz estroboscópica e fogos automáticos ativados!',
+        '⚡🎆 Subiu no palco! Quando 2+ pessoas reais dançam juntas aqui, o estrobo e os fogos disparam!',
         true
       );
     } else if (ride === 'ferris') {
@@ -2944,11 +2655,9 @@ export default function App() {
     } else if (currentSceneId === 'balada') {
       setDjMode((d) => !d);
       setPlayerEmote('disco');
-      eng.npcs.forEach((n) => {
-        n.emote = 'disco';
-      });
       eng.particles?.spawnBurst(_djOrigin, 'neon', 42);
-      addChatMessage('balada', 'DJ Moscool', '🪩 Pista liberada! Todo mundo dançando!', true);
+      void mpRef.current?.sendChat('🪩 Soltou o som na pista da Balada!', 'dance');
+      addChatMessage('balada', 'DJ Moscool', '🪩 Pista liberada! Chama a galera pra dançar!', true);
     } else if (currentSceneId === 'cafe') {
       eng.playerPos.set(-1.35, 0, 3.5);
       eng.targetPos = null;
@@ -2998,30 +2707,80 @@ export default function App() {
     }
   };
 
-  // People available for instant chat/interaction in the room
+  // 100% REAL online players directory (same room + other rooms)
   const peopleDirectory = useMemo(() => {
-    const npcsInView =
-      currentSceneId === 'street'
-        ? NPC_TEMPLATES.filter((n) => (n.homeTown || 'mossoro') === currentTownId)
-        : NPC_TEMPLATES.slice(0, 6);
-    const fallbackNpcs = npcsInView.length > 0 ? npcsInView : NPC_TEMPLATES.slice(0, 6);
+    const toCard = (p: OnlinePlayerSummary): NpcTemplate => ({
+      id: p.id,
+      name: p.profile.name || 'Jogador',
+      identity: p.profile.identity || 'Livre',
+      pronouns: p.profile.pronouns || 'Elu/Delu',
+      flag: p.profile.flag || 'nordeste',
+      bio: p.profile.bio || 'Jogador real conectado no Moscool!',
+      avatar: p.avatar,
+      phrases: [],
+      photoUrl: p.profile.photoUrl,
+    });
+
+    const inThisRoom = remotePeopleList;
+    const inOtherRooms = allOnlinePlayers
+      .filter((p) => p.room !== currentSceneId)
+      .map((p) => ({ player: toCard(p), room: p.room }));
+
     return {
-      online: remotePeopleList,
-      locals: fallbackNpcs,
+      inThisRoom,
+      inOtherRooms,
     };
-  }, [remotePeopleList, currentSceneId, currentTownId]);
+  }, [remotePeopleList, allOnlinePlayers, currentSceneId]);
 
   const privateThreadContacts = useMemo(() => {
-    const allKnown = [...remotePeopleList, ...NPC_TEMPLATES];
-    return allKnown.filter(
-      (p) => (privateChats[p.id]?.length || 0) > 0 || (unreadPrivate[p.id] || 0) > 0
-    );
-  }, [remotePeopleList, privateChats, unreadPrivate]);
+    const onlineById = new Map<string, OnlinePlayerSummary>();
+    allOnlinePlayers.forEach((p) => onlineById.set(p.id, p));
+
+    return dmThreads.map((t) => {
+      const onlineMatch = onlineById.get(t.otherUid);
+      const person: NpcTemplate = onlineMatch
+        ? {
+            id: onlineMatch.id,
+            name: onlineMatch.profile.name || 'Jogador',
+            identity: onlineMatch.profile.identity || 'Livre',
+            pronouns: onlineMatch.profile.pronouns || 'Elu/Delu',
+            flag: onlineMatch.profile.flag || 'nordeste',
+            bio: onlineMatch.profile.bio || 'Online agora no Moscool!',
+            avatar: onlineMatch.avatar,
+            phrases: [],
+            photoUrl: onlineMatch.profile.photoUrl,
+          }
+        : {
+            id: t.otherUid,
+            name: t.lastSenderId === t.otherUid ? t.lastSenderName : 'Jogador',
+            identity: 'Real',
+            pronouns: '',
+            flag: 'nordeste',
+            bio: 'Conversa privada no Moscool',
+            avatar: DEFAULT_AVATAR,
+            phrases: [],
+          };
+      return {
+        person,
+        isOnline: Boolean(onlineMatch),
+        lastPreview: t.lastPreview,
+      };
+    });
+  }, [allOnlinePlayers, dmThreads]);
+
+  const handleCopyInviteLink = useCallback(() => {
+    if (navigator.clipboard?.writeText) {
+      void navigator.clipboard.writeText(window.location.href).then(() => {
+        setCopiedInvite(true);
+        window.setTimeout(() => setCopiedInvite(false), 2400);
+      });
+    }
+  }, []);
 
   // =========================================================================
-  // RENDER: 1. MOSCOOL AVATAR CREATOR
+  // RENDER: 1. MOSCOOL AVATAR CREATOR (WITH GOOGLE LOGIN)
   // =========================================================================
-  if (screen === 'creator') {
+  if (screen === 'creator' || !authUser) {
     return (
       <AvatarCreatorScreen
         profile={profile}
@@ -3030,7 +2789,19 @@ export default function App() {
         setAvatarConfig={setAvatarConfig}
         toggleAccessory={toggleAccessory}
         hasRewardAura={false}
-        onEnterWorld={() => setScreen('world')}
+        authReady={authReady}
+        authUser={
+          authUser
+            ? { uid: authUser.uid, displayName: authUser.displayName, email: authUser.email }
+            : null
+        }
+        authLoading={authLoading}
+        authError={authError}
+        onGoogleSignIn={() => void handleGoogleSignIn()}
+        onSignOut={() => void handleSignOut()}
+        onEnterWorld={() => {
+          if (authUser) setScreen('world');
+        }}
       />
     );
   }
@@ -3129,13 +2900,8 @@ export default function App() {
                   <button
                     type="button"
                     onClick={() => {
-                      if (b.id.startsWith('plr_')) {
-                        const rp = engineRef.current.remotePlayers.get(b.id);
-                        if (rp) setSelectedNpc(remoteToCardTemplate(rp));
-                        return;
-                      }
-                      const found = NPC_TEMPLATES.find((n) => n.id === b.id);
-                      if (found) setSelectedNpc(found);
+                      const rp = engineRef.current.remotePlayers.get(b.id);
+                      if (rp) setSelectedNpc(remoteToCardTemplate(rp));
                     }}
                     className="pointer-events-auto cursor-pointer px-2.5 py-0.5 rounded-full text-[11px] font-semibold flex items-center gap-1.5 shadow whitespace-nowrap bg-slate-950/75 hover:bg-cyan-600 text-slate-100 border border-white/15 backdrop-blur-sm transition"
                     title="Clique para conversar, abraçar, brindar ou pedir amizade"
@@ -3171,7 +2937,7 @@ export default function App() {
                   type="button"
                   onClick={() => {
                     triggerEmote('quadrilha');
-                    mpRef.current?.sendSyncDance('quadrilha');
+                    void mpRef.current?.sendChat('💃 Entrou na quadrilha ao vivo!', 'dance');
                   }}
                   className="px-2 py-0.5 rounded-lg bg-amber-400 text-slate-950 font-bold text-[11px] cursor-pointer"
                 >
@@ -3206,7 +2972,7 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => {
-                    mpRef.current?.sendFriendAccept(incomingFriendReq.fromId);
+                    void mpRef.current?.sendInteraction(incomingFriendReq.fromId, 'friend_accept');
                     setFriends((f) =>
                       f.includes(incomingFriendReq.fromId) ? f : [...f, incomingFriendReq.fromId]
                     );
@@ -3690,14 +3456,12 @@ export default function App() {
                       <div className="h-full flex flex-col items-center justify-center text-center text-slate-400 text-[11px] px-3 gap-1.5">
                         <span>Nenhuma conversa privada ainda.</span>
                         <span>
-                          Clique em qualquer pessoa no 3D ou em <strong>👥 Pessoas</strong> para
-                          mandar áudio ou foto 1x!
+                          Clique em qualquer pessoa online no 3D ou em <strong>👥 Pessoas</strong>{' '}
+                          para mandar texto, áudio ou foto 1x!
                         </span>
                       </div>
                     ) : (
-                      privateThreadContacts.map((person) => {
-                        const msgs = privateChats[person.id] || [];
-                        const last = msgs[msgs.length - 1];
+                      privateThreadContacts.map(({ person, isOnline, lastPreview }) => {
                         const unread = unreadPrivate[person.id] || 0;
                         return (
                           <button
@@ -3711,17 +3475,11 @@ export default function App() {
                           >
                             <div className="min-w-0">
                               <div className="text-xs font-bold text-white truncate">
-                                {person.id.startsWith('plr_') ? '🟢 ' : ''}
+                                {isOnline ? '🟢 ' : '⚪ '}
                                 {person.name}
                               </div>
                               <div className="text-[11px] text-slate-400 truncate">
-                                {last
-                                  ? last.kind === 'voice'
-                                    ? '🎤 Mensagem de voz'
-                                    : last.kind === 'photo'
-                                    ? '📸 Foto enviada'
-                                    : last.text
-                                  : 'Abrir conversa'}
+                                {lastPreview || 'Abrir conversa'}
                               </div>
                             </div>
                             {unread > 0 && (
@@ -4042,60 +3800,105 @@ export default function App() {
                   </div>
                 )}
 
-                {/* 4. PESSOAS NA PRAÇA (CLICK TO INTERACT / PRIVATE CHAT) */}
+                {/* 4. PESSOAS ONLINE AGORA (100% PESSOAS REAIS) */}
                 {dockTab === 'people' && (
-                  <div className="space-y-2">
+                  <div className="space-y-2.5">
                     <div className="flex items-center justify-between text-[11px]">
-                      <span className="font-bold text-slate-200">
-                        Pessoas por Perto ({peopleDirectory.online.length + peopleDirectory.locals.length})
+                      <span className="font-bold text-emerald-300">
+                        🟢 Online Agora ({onlineCount})
                       </span>
                       <span className="text-slate-400">
                         🤝 {friends.length} • ❤️ {matches.length}
                       </span>
                     </div>
 
-                    <div className="space-y-1.5">
-                      {peopleDirectory.online.map((p) => (
+                    {peopleDirectory.inThisRoom.length === 0 &&
+                    peopleDirectory.inOtherRooms.length === 0 ? (
+                      <div className="rounded-xl bg-white/5 border border-white/10 p-3 text-center space-y-2">
+                        <div className="text-xs font-bold text-slate-200">
+                          Você é o primeiro conectado agora!
+                        </div>
+                        <p className="text-[11px] text-slate-400 leading-snug">
+                          Sem bots ou personagens fictícios: assim que alguém entrar no link do
+                          jogo, o avatar aparece ao vivo aqui com você.
+                        </p>
                         <button
-                          key={p.id}
                           type="button"
-                          onClick={() => setSelectedNpc(p)}
-                          className="w-full px-2.5 py-2 rounded-xl bg-emerald-500/12 hover:bg-emerald-500/22 border border-emerald-400/30 flex items-center justify-between text-left transition cursor-pointer"
+                          onClick={handleCopyInviteLink}
+                          className="w-full py-2 px-3 rounded-xl bg-gradient-to-r from-cyan-500 to-pink-500 hover:brightness-110 text-white text-xs font-bold flex items-center justify-center gap-1.5 transition cursor-pointer"
                         >
-                          <div className="min-w-0">
-                            <div className="text-xs font-bold text-emerald-200 truncate">
-                              🟢 {p.name}
-                            </div>
-                            <div className="text-[10px] text-slate-300 truncate">{p.bio}</div>
-                          </div>
-                          <span className="text-[10px] font-bold text-cyan-300 shrink-0">
-                            Conversar
+                          {copiedInvite ? <Check size={14} /> : <Copy size={14} />}
+                          <span>
+                            {copiedInvite ? 'Link copiado! Mande pra galera' : 'Copiar link de convite'}
                           </span>
                         </button>
-                      ))}
+                      </div>
+                    ) : (
+                      <div className="space-y-2">
+                        {peopleDirectory.inThisRoom.length > 0 && (
+                          <div className="space-y-1.5">
+                            <div className="text-[10px] uppercase tracking-wider text-emerald-300 font-bold">
+                              Aqui com você ({peopleDirectory.inThisRoom.length})
+                            </div>
+                            {peopleDirectory.inThisRoom.map((p) => (
+                              <button
+                                key={p.id}
+                                type="button"
+                                onClick={() => setSelectedNpc(p)}
+                                className="w-full px-2.5 py-2 rounded-xl bg-emerald-500/12 hover:bg-emerald-500/22 border border-emerald-400/30 flex items-center justify-between text-left transition cursor-pointer"
+                              >
+                                <div className="min-w-0">
+                                  <div className="text-xs font-bold text-emerald-200 truncate flex items-center gap-1.5">
+                                    <span>🟢 {p.name}</span>
+                                    {friends.includes(p.id) && (
+                                      <span className="text-[10px] text-emerald-300">🤝</span>
+                                    )}
+                                  </div>
+                                  <div className="text-[10px] text-slate-300 truncate">{p.bio}</div>
+                                </div>
+                                <span className="text-[10px] font-bold text-cyan-300 shrink-0">
+                                  Interagir
+                                </span>
+                              </button>
+                            ))}
+                          </div>
+                        )}
 
-                      {peopleDirectory.locals.map((p) => (
-                        <button
-                          key={p.id}
-                          type="button"
-                          onClick={() => setSelectedNpc(p)}
-                          className="w-full px-2.5 py-2 rounded-xl bg-white/6 hover:bg-white/14 flex items-center justify-between text-left transition cursor-pointer"
-                        >
-                          <div className="min-w-0">
-                            <div className="text-xs font-semibold text-white truncate flex items-center gap-1.5">
-                              <span>{p.name}</span>
-                              {friends.includes(p.id) && (
-                                <span className="text-[10px] text-emerald-300">🤝</span>
-                              )}
+                        {peopleDirectory.inOtherRooms.length > 0 && (
+                          <div className="space-y-1.5">
+                            <div className="text-[10px] uppercase tracking-wider text-cyan-300 font-bold">
+                              Em outros locais ({peopleDirectory.inOtherRooms.length})
                             </div>
-                            <div className="text-[10px] text-slate-400 truncate">{p.bio}</div>
+                            {peopleDirectory.inOtherRooms.map(({ player, room }) => (
+                              <div
+                                key={player.id}
+                                className="px-2.5 py-2 rounded-xl bg-white/6 border border-white/10 flex items-center justify-between gap-2"
+                              >
+                                <button
+                                  type="button"
+                                  onClick={() => setSelectedNpc(player)}
+                                  className="min-w-0 flex-1 text-left cursor-pointer"
+                                >
+                                  <div className="text-xs font-bold text-white truncate">
+                                    🟢 {player.name}
+                                  </div>
+                                  <div className="text-[10px] text-slate-400 truncate">
+                                    {getRoomLabel(room)}
+                                  </div>
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => switchScene(room)}
+                                  className="px-2 py-1 rounded-lg bg-cyan-500/25 hover:bg-cyan-500/40 text-cyan-200 text-[10px] font-bold shrink-0 cursor-pointer"
+                                >
+                                  Ir até lá
+                                </button>
+                              </div>
+                            ))}
                           </div>
-                          <span className="text-[10px] font-semibold text-slate-300 shrink-0">
-                            Interagir →
-                          </span>
-                        </button>
-                      ))}
-                    </div>
+                        )}
+                      </div>
+                    )}
                   </div>
                 )}
               </div>
@@ -4225,11 +4028,11 @@ export default function App() {
         </>
       )}
 
-      {/* SOCIAL CARD MODAL */}
+      {/* SOCIAL CARD MODAL (100% REAL PLAYERS) */}
       {selectedNpc && (
         <SocialCardModal
           npc={selectedNpc}
-          isRealPlayer={selectedNpc.id.startsWith('plr_')}
+          isRealPlayer={true}
           friendStatus={getFriendStatus(selectedNpc.id)}
           isMatched={matches.includes(selectedNpc.id)}
           pokeCount={pokesByNpc[selectedNpc.id] || 0}
@@ -4280,7 +4083,7 @@ export default function App() {
           onSelectPhoto={(photo) => setSelectedPhoto(photo)}
           onShareToChat={(caption) => {
             addChatMessage(currentSceneId, profile.name || 'Você', caption);
-            mpRef.current?.sendChat(caption);
+            void mpRef.current?.sendChat(caption, 'chat');
             engineRef.current.playerSpeech = { text: 'Postei uma foto nova! 📸✨', timer: 3.0 };
           }}
           onClose={() => setShowPhotoStudio(false)}

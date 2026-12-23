@@ -132,7 +132,12 @@ export const PrivateChatModal: React.FC<PrivateChatModalProps> = ({
       if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia && typeof MediaRecorder !== 'undefined') {
         const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
         mediaStreamRef.current = stream;
-        const recorder = new MediaRecorder(stream);
+        let recorder: MediaRecorder;
+        try {
+          recorder = new MediaRecorder(stream, { audioBitsPerSecond: 16000 });
+        } catch {
+          recorder = new MediaRecorder(stream);
+        }
         mediaRecorderRef.current = recorder;
 
         recorder.ondataavailable = (ev) => {
@@ -159,7 +164,7 @@ export const PrivateChatModal: React.FC<PrivateChatModalProps> = ({
     recordTimerRef.current = window.setInterval(() => {
       recordSecondsRef.current += 1;
       setRecordSeconds(recordSecondsRef.current);
-      if (recordSecondsRef.current >= 30) {
+      if (recordSecondsRef.current >= 12) {
         stopRecording(true);
       }
     }, 1000);
