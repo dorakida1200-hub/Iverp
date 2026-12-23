@@ -176,97 +176,6 @@ export function formatTimestampHHMM(ts: unknown): string {
   return `${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`;
 }
 
-export async function loadSavedUserFromFirestore(uid: string): Promise<{
-  profile?: PlayerProfile;
-  avatarConfig?: Partial<AvatarConfig>;
-  socialStatus?: SocialStatusId;
-  friends: string[];
-  matches: string[];
-}> {
-  const result: {
-    profile?: PlayerProfile;
-    avatarConfig?: Partial<AvatarConfig>;
-    socialStatus?: SocialStatusId;
-    friends: string[];
-    matches: string[];
-  } = { friends: [], matches: [] };
-
-  try {
-    const playerSnap = await getDoc(doc(db, 'players', uid));
-    if (playerSnap.exists()) {
-      const d = playerSnap.data();
-      result.profile = {
-        name: String(d.name || DEFAULT_PROFILE.name),
-        identity: String(d.identity || DEFAULT_PROFILE.identity),
-        pronouns: String(d.pronouns || DEFAULT_PROFILE.pronouns),
-        bio: String(d.bio || DEFAULT_PROFILE.bio),
-        flag: String(d.flag || DEFAULT_PROFILE.flag),
-        photoUrl: typeof d.photoUrl === 'string' && d.photoUrl.length > 0 ? d.photoUrl : undefined,
-      };
-      if (d.avatar && typeof d.avatar === 'object') {
-        result.avatarConfig = d.avatar as Partial<AvatarConfig>;
-      }
-      if (typeof d.socialStatus === 'string') {
-        result.socialStatus = sanitizeSocialStatus(d.socialStatus);
-      }
-    }
-  } catch (error) {
-    handleFirestoreError(error, OperationType.GET, `players/${uid}`);
-  }
-
-  try {
-    const privSnap = await getDoc(doc(db, 'userPrivate', uid));
-    if (privSnap.exists()) {
-      const pd = privSnap.data();
-      if (Array.isArray(pd.friends)) {
-        result.friends = pd.friends.filter((v): v is string => typeof v === 'string').slice(0, 100);
-      }
-      if (Array.isArray(pd.matches)) {
-        result.matches = pd.matches.filter((v): v is string => typeof v === 'string').slice(0, 100);
-      }
-    }
-  } catch (error) {
-    handleFirestoreError(error, OperationType.GET, `userPrivate/${uid}`);
-  }
-
-  return result;
-}
-
-export async function saveUserPrivateGraph(
-  uid: string,
-  friends: string[],
-  matches: string[]
-): Promise<void> {
-  const safeFriends = Array.from(new Set(friends))
-    .filter((id) => typeof id === 'string' && id.length > 0 && id.length <= 128)
-    .slice(0, 100);
-  const safeMatches = Array.from(new Set(matches))
-    .filter((id) => typeof id === 'string' && id.length > 0 && id.length <= 128)
-    .slice(0, 100);
-
-  const ref = doc(db, 'userPrivate', uid);
-  try {
-    const snap = await getDoc(ref);
-    if (!snap.exists()) {
-      await setDoc(ref, {
-        uid,
-        friends: safeFriends,
-        matches: safeMatches,
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
-    } else {
-      await updateDoc(ref, {
-        friends: safeFriends,
-        matches: safeMatches,
-        updatedAt: serverTimestamp(),
-      });
-    }
-  } catch (error) {
-    handleFirestoreError(error, OperationType.WRITE, `userPrivate/${uid}`);
-  }
-}
-
 export async function compressDataUrlForFirestore(
   dataUrl: string,
   maxDim = 480,
@@ -594,9 +503,9 @@ export class FirebaseMultiplayerClient {
   private subscribeInteractions(): void {
     this.unsubInteractions?.();
     const q = query(
-      collection(db, 'interactions'),
-      where('toId', '==', this.uid),
-      limit(30)
+      collection(db, 'players', this.uid, 'interactions'),
+      orderBy('createdAt', 'desc'),
+      limit(25)
     );
     this.unsubInteractions = onSnapshot(
       q,
@@ -628,7 +537,7 @@ export class FirebaseMultiplayerClient {
         });
       },
       (error) => {
-        handleFirestoreError(error, OperationType.LIST, 'interactions');
+        handleFirestoreError(error, OperationType.LIST, `players/${this.uid}/interactions`);
       }
     );
   }
@@ -832,7 +741,7 @@ export class FirebaseMultiplayerClient {
     if (this.disconnected || !this.playerDocReady) return;
     if (!toId || toId === this.uid) return;
     try {
-      await addDoc(collection(db, 'interactions'), {
+      await addDoc(collection(db, 'players', toId, 'interactions'), {
         fromId: this.uid,
         fromName: this.profileName.slice(0, 24) || 'Jogador',
         toId,
@@ -842,7 +751,7 @@ export class FirebaseMultiplayerClient {
         createdAt: serverTimestamp(),
       });
     } catch (error) {
-      handleFirestoreError(error, OperationType.CREATE, 'interactions');
+      handleFirestoreError(error, OperationType.CREATE, `players/${toId}/interactions`);
     }
   }
 

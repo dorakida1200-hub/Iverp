@@ -3,8 +3,6 @@ import {
   ArrowRight,
   Camera,
   Check,
-  LogIn,
-  LogOut,
   RefreshCw,
   Sparkles,
   Trash2,
@@ -39,12 +37,6 @@ interface AvatarCreatorScreenProps {
   setAvatarConfig: React.Dispatch<React.SetStateAction<AvatarConfig>>;
   toggleAccessory: (accId: string) => void;
   hasRewardAura: boolean;
-  authReady: boolean;
-  authUser: { uid: string; displayName: string | null; email: string | null } | null;
-  authLoading: boolean;
-  authError: string | null;
-  onGoogleSignIn: () => void;
-  onSignOut: () => void;
   onEnterWorld: () => void;
 }
 
@@ -70,12 +62,6 @@ export const AvatarCreatorScreen: React.FC<AvatarCreatorScreenProps> = ({
   setAvatarConfig,
   toggleAccessory,
   hasRewardAura,
-  authReady,
-  authUser,
-  authLoading,
-  authError,
-  onGoogleSignIn,
-  onSignOut,
   onEnterWorld,
 }) => {
   const [creatorTab, setCreatorTab] = useState<CreatorTab>('fantasia');
@@ -227,25 +213,8 @@ export const AvatarCreatorScreen: React.FC<AvatarCreatorScreenProps> = ({
           </div>
         </div>
 
-        {/* Top-Right Studio Camera & Account Controls */}
+        {/* Top-Right Studio Camera Control */}
         <div className="absolute top-4 right-4 z-10 flex items-center gap-2">
-          {authUser && (
-            <div className="glass-panel px-2.5 py-1.5 rounded-2xl flex items-center gap-2 text-[11px] border border-emerald-400/40">
-              <span className="w-2 h-2 rounded-full bg-emerald-400 shrink-0" />
-              <span className="font-semibold text-emerald-200 max-w-[120px] truncate hidden sm:inline">
-                {authUser.displayName || authUser.email || 'Conectado'}
-              </span>
-              <button
-                type="button"
-                onClick={onSignOut}
-                className="text-slate-300 hover:text-rose-300 transition cursor-pointer"
-                title="Sair da conta Google"
-                aria-label="Sair da conta Google"
-              >
-                <LogOut size={14} />
-              </button>
-            </div>
-          )}
           <button
             type="button"
             onClick={() => setCameraModalOpen(true)}
@@ -856,41 +825,17 @@ export const AvatarCreatorScreen: React.FC<AvatarCreatorScreenProps> = ({
         </div>
 
         <div className="p-4 border-t border-white/10 space-y-2">
-          {authError && (
-            <div className="text-[11px] text-rose-200 bg-rose-500/15 border border-rose-400/35 rounded-xl px-3 py-2 leading-snug">
-              {authError}
-            </div>
-          )}
-
-          {!authReady ? (
-            <div className="w-full py-3.5 rounded-2xl bg-white/10 text-slate-300 text-sm font-bold text-center">
-              Conectando sua conta...
-            </div>
-          ) : !authUser ? (
-            <>
-              <button
-                type="button"
-                disabled={authLoading}
-                onClick={onGoogleSignIn}
-                className="w-full py-3.5 rounded-2xl bg-white text-slate-950 hover:bg-slate-100 disabled:opacity-60 active:scale-[0.99] transition font-display font-extrabold text-sm tracking-wide shadow-xl flex items-center justify-center gap-2 cursor-pointer"
-              >
-                <LogIn size={18} />
-                <span>{authLoading ? 'Entrando com Google...' : 'ENTRAR COM GOOGLE (AO VIVO)'}</span>
-              </button>
-              <p className="text-[11px] text-slate-300 text-center leading-snug">
-                100% pessoas reais online • Entre com Google para aparecer no mapa 3D e conversar ao vivo.
-              </p>
-            </>
-          ) : (
-            <button
-              type="button"
-              onClick={onEnterWorld}
-              className="w-full py-3.5 rounded-2xl bg-gradient-to-r from-cyan-500 via-orange-500 to-pink-500 hover:brightness-110 active:scale-[0.99] transition font-display font-extrabold text-base tracking-wide shadow-xl shadow-cyan-500/25 flex items-center justify-center gap-2 cursor-pointer"
-            >
-              <span>ENTRAR NO MOSCOOL AO VIVO</span>
-              <ArrowRight size={20} />
-            </button>
-          )}
+          <button
+            type="button"
+            onClick={onEnterWorld}
+            className="w-full py-3.5 rounded-2xl bg-gradient-to-r from-cyan-500 via-orange-500 to-pink-500 hover:brightness-110 active:scale-[0.99] transition font-display font-extrabold text-base tracking-wide shadow-xl shadow-cyan-500/25 flex items-center justify-center gap-2 cursor-pointer"
+          >
+            <span>ENTRAR NO MOSCOOL AO VIVO</span>
+            <ArrowRight size={20} />
+          </button>
+          <p className="text-[11px] text-slate-300 text-center leading-snug">
+            Acesso aberto ao público • Sem conta ou cadastro • 100% pessoas reais online!
+          </p>
         </div>
       </div>
 

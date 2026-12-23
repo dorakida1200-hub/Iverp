@@ -1,7 +1,7 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
-    // Global Safety Net (Default Deny)
+    // Global Safety Net (Default Deny — blocks /userPrivate and any undeclared paths)
     match /{document=**} {
       allow read, write: if false;
     }
@@ -17,18 +17,6 @@ service cloud.firestore {
 
     function existing() {
       return resource.data;
-    }
-
-    function isSignedIn() {
-      return request.auth != null;
-    }
-
-    function isVerifiedUser() {
-      return isSignedIn() && request.auth.token.email_verified == true;
-    }
-
-    function isOwner(userId) {
-      return isSignedIn() && request.auth.uid == userId;
     }
 
     function isValidRoom(room) {
@@ -69,7 +57,7 @@ service cloud.firestore {
     }
 
     // === Validation Blueprints ===
-    function isValidPlayer(data) {
+    function isValidPlayer(data, playerId) {
       return data.keys().hasAll([
           'uid', 'online', 'room', 'x', 'z', 'rotY', 'emote',
           'hasDrink', 'isMoving', 'isSprinting', 'socialStatus',
@@ -83,7 +71,7 @@ service cloud.firestore {
           'avatar', 'lastSeenAt', 'createdAt'
         ])
         && isValidId(data.uid)
-        && data.uid == request.auth.uid
+        && data.uid == playerId
         && data.online is bool
         && isValidRoom(data.room)
         && data.x is number && data.x >= -220 && data.x <= 220
@@ -105,19 +93,6 @@ service cloud.firestore {
         && data.createdAt is timestamp;
     }
 
-    function isValidUserPrivate(data) {
-      return data.keys().hasAll(['uid', 'friends', 'matches', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['uid', 'friends', 'matches', 'createdAt', 'updatedAt'])
-        && isValidId(data.uid)
-        && data.uid == request.auth.uid
-        && data.friends is list && data.friends.size() <= 100
-        && (data.friends.size() == 0 || (data.friends[0] is string && data.friends[0].size() <= 128))
-        && data.matches is list && data.matches.size() <= 100
-        && (data.matches.size() == 0 || (data.matches[0] is string && data.matches[0].size() <= 128))
-        && data.createdAt is timestamp
-        && data.updatedAt is timestamp;
-    }
-
     function isValidRoomDoc(data, roomId) {
       return data.keys().hasAll(['roomId', 'createdAt', 'updatedAt'])
         && data.keys().hasOnly(['roomId', 'createdAt', 'updatedAt'])
@@ -131,7 +106,6 @@ service cloud.firestore {
       return data.keys().hasAll(['senderId', 'senderName', 'room', 'text', 'kind', 'createdAt'])
         && data.keys().hasOnly(['senderId', 'senderName', 'room', 'text', 'kind', 'createdAt'])
         && isValidId(data.senderId)
-        && data.senderId == request.auth.uid
         && data.senderName is string && data.senderName.size() >= 1 && data.senderName.size() <= 24
         && isValidRoom(data.room)
         && data.room == roomId
@@ -140,14 +114,14 @@ service cloud.firestore {
         && data.createdAt is timestamp;
     }
 
-    function isValidInteraction(data) {
+    function isValidInteraction(data, targetPlayerId) {
       return data.keys().hasAll(['fromId', 'fromName', 'toId', 'kind', 'payload', 'room', 'createdAt'])
         && data.keys().hasOnly(['fromId', 'fromName', 'toId', 'kind', 'payload', 'room', 'createdAt'])
         && isValidId(data.fromId)
-        && data.fromId == request.auth.uid
+        && data.fromId != targetPlayerId
         && data.fromName is string && data.fromName.size() >= 1 && data.fromName.size() <= 24
         && isValidId(data.toId)
-        && data.toId != request.auth.uid
+        && data.toId == targetPlayerId
         && data.kind is string && data.kind in ['poke', 'hug', 'drink', 'dance', 'match', 'friend_request', 'friend_accept']
         && data.payload is string && data.payload.size() <= 64
         && isValidRoom(data.room)
@@ -163,9 +137,8 @@ service cloud.firestore {
         && isValidId(data.participantIds[1])
         && data.participantIds[0] < data.participantIds[1]
         && threadId == (data.participantIds[0] + '_' + data.participantIds[1])
-        && request.auth.uid in data.participantIds
         && isValidId(data.lastSenderId)
-        && data.lastSenderId == request.auth.uid
+        && data.lastSenderId in data.participantIds
         && data.lastSenderName is string && data.lastSenderName.size() >= 1 && data.lastSenderName.size() <= 24
         && data.lastPreview is string && data.lastPreview.size() <= 100
         && data.createdAt is timestamp
@@ -191,27 +164,23 @@ service cloud.firestore {
         && data.createdAt is timestamp;
     }
 
-    // === 1. Public Players (Live Presence & Avatars, No PII) ===
+    // === 1. Public Players (Open Guest Presence & 3D Avatars, Zero PII) ===
     match /players/{playerId} {
-      allow get: if isSignedIn() && isValidId(playerId) && (playerId == request.auth.uid || existing().online == true);
-      allow list: if isSignedIn() && existing().online == true;
+      allow get: if isValidId(playerId) && (resource == null || existing().uid == playerId);
+      allow list: if existing().online == true && request.query.limit <= 50;
 
-      allow create: if isVerifiedUser()
-        && isValidId(playerId)
-        && playerId == request.auth.uid
-        && isValidPlayer(incoming())
+      allow create: if isValidId(playerId)
+        && isValidPlayer(incoming(), playerId)
         && incoming().createdAt == request.time
         && incoming().lastSeenAt == request.time;
 
-      allow update: if isVerifiedUser()
-        && isValidId(playerId)
-        && playerId == request.auth.uid
-        && isValidPlayer(incoming())
+      allow update: if isValidId(playerId)
+        && isValidPlayer(incoming(), playerId)
         && incoming().uid == existing().uid
         && incoming().createdAt == existing().createdAt
         && incoming().lastSeenAt == request.time
         && (
-          // Action: Move / Heartbeat / Emote / Room Change
+          // Action: Move / Heartbeat / Emote / Room Change / Disconnect
           incoming().diff(existing()).affectedKeys().hasOnly([
             'online', 'room', 'x', 'z', 'rotY', 'emote',
             'hasDrink', 'isMoving', 'isSprinting', 'socialStatus', 'lastSeenAt'
@@ -225,46 +194,46 @@ service cloud.firestore {
           ])
         );
 
-      allow delete: if isVerifiedUser() && isValidId(playerId) && isOwner(playerId);
+      allow delete: if false;
+
+      // === 1b. Player Live Social Interactions Inbox ===
+      match /interactions/{interactionId} {
+        allow get: if isValidId(playerId)
+          && isValidId(interactionId)
+          && exists(/databases/$(database)/documents/players/$(playerId))
+          && (resource == null || existing().toId == playerId);
+
+        allow list: if isValidId(playerId)
+          && exists(/databases/$(database)/documents/players/$(playerId))
+          && request.query.limit <= 30;
+
+        allow create: if isValidId(playerId)
+          && isValidId(interactionId)
+          && isValidInteraction(incoming(), playerId)
+          && incoming().createdAt == request.time
+          && exists(/databases/$(database)/documents/players/$(incoming().fromId))
+          && exists(/databases/$(database)/documents/players/$(playerId));
+
+        allow update: if false;
+
+        allow delete: if isValidId(playerId)
+          && isValidId(interactionId)
+          && existing().toId == playerId
+          && exists(/databases/$(database)/documents/players/$(playerId));
+      }
     }
 
-    // === 2. Owner-Only Private Social State (Friends & Matches) ===
-    match /userPrivate/{userId} {
-      allow get: if isSignedIn() && isValidId(userId) && isOwner(userId);
-      allow list: if false;
-
-      allow create: if isVerifiedUser()
-        && isValidId(userId)
-        && isOwner(userId)
-        && isValidUserPrivate(incoming())
-        && incoming().createdAt == request.time
-        && incoming().updatedAt == request.time;
-
-      allow update: if isVerifiedUser()
-        && isValidId(userId)
-        && isOwner(userId)
-        && isValidUserPrivate(incoming())
-        && incoming().uid == existing().uid
-        && incoming().createdAt == existing().createdAt
-        && incoming().updatedAt == request.time
-        && incoming().diff(existing()).affectedKeys().hasOnly(['friends', 'matches', 'updatedAt']);
-
-      allow delete: if isVerifiedUser() && isValidId(userId) && isOwner(userId);
-    }
-
-    // === 3. Rooms & Public Room Chat ===
+    // === 2. Rooms & Public Room Chat ===
     match /rooms/{roomId} {
-      allow get: if isSignedIn() && isValidRoom(roomId);
+      allow get: if isValidRoom(roomId);
       allow list: if false;
 
-      allow create: if isVerifiedUser()
-        && isValidRoom(roomId)
+      allow create: if isValidRoom(roomId)
         && isValidRoomDoc(incoming(), roomId)
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
 
-      allow update: if isVerifiedUser()
-        && isValidRoom(roomId)
+      allow update: if isValidRoom(roomId)
         && isValidRoomDoc(incoming(), roomId)
         && incoming().roomId == existing().roomId
         && incoming().createdAt == existing().createdAt
@@ -274,73 +243,39 @@ service cloud.firestore {
       allow delete: if false;
 
       match /messages/{messageId} {
-        allow get: if isSignedIn()
-          && isValidRoom(roomId)
+        allow get: if isValidRoom(roomId)
           && isValidId(messageId)
           && exists(/databases/$(database)/documents/rooms/$(roomId));
 
-        allow list: if isSignedIn()
-          && isValidRoom(roomId)
-          && exists(/databases/$(database)/documents/rooms/$(roomId));
+        allow list: if isValidRoom(roomId)
+          && exists(/databases/$(database)/documents/rooms/$(roomId))
+          && request.query.limit <= 30;
 
-        allow create: if isVerifiedUser()
-          && isValidRoom(roomId)
+        allow create: if isValidRoom(roomId)
           && isValidId(messageId)
           && isValidRoomMessage(incoming(), roomId)
           && incoming().createdAt == request.time
           && exists(/databases/$(database)/documents/rooms/$(roomId))
-          && exists(/databases/$(database)/documents/players/$(request.auth.uid));
+          && exists(/databases/$(database)/documents/players/$(incoming().senderId));
 
         allow update: if false;
-        allow delete: if isVerifiedUser()
-          && isValidRoom(roomId)
-          && isValidId(messageId)
-          && existing().senderId == request.auth.uid;
+        allow delete: if false;
       }
     }
 
-    // === 4. Real-Time Directed Social Interactions ===
-    match /interactions/{interactionId} {
-      allow get: if isSignedIn()
-        && isValidId(interactionId)
-        && (existing().toId == request.auth.uid || existing().fromId == request.auth.uid);
-
-      allow list: if isSignedIn() && existing().toId == request.auth.uid;
-
-      allow create: if isVerifiedUser()
-        && isValidId(interactionId)
-        && isValidInteraction(incoming())
-        && incoming().createdAt == request.time
-        && exists(/databases/$(database)/documents/players/$(request.auth.uid))
-        && exists(/databases/$(database)/documents/players/$(incoming().toId));
-
-      allow update: if false;
-
-      allow delete: if isVerifiedUser()
-        && isValidId(interactionId)
-        && (existing().toId == request.auth.uid || existing().fromId == request.auth.uid);
-    }
-
-    // === 5. Private 1-to-1 DM Threads & Messages ===
+    // === 3. 1-to-1 Chat Threads & Messages ===
     match /dmThreads/{threadId} {
-      allow get: if isSignedIn()
-        && isValidId(threadId)
-        && request.auth.uid in existing().participantIds;
+      allow get: if isValidId(threadId) && (resource == null || existing().participantIds.size() == 2);
+      allow list: if request.query.limit <= 30;
 
-      allow list: if isSignedIn()
-        && request.auth.uid in existing().participantIds;
-
-      allow create: if isVerifiedUser()
-        && isValidId(threadId)
+      allow create: if isValidId(threadId)
         && isValidDmThread(incoming(), threadId)
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time
         && exists(/databases/$(database)/documents/players/$(incoming().participantIds[0]))
         && exists(/databases/$(database)/documents/players/$(incoming().participantIds[1]));
 
-      allow update: if isVerifiedUser()
-        && isValidId(threadId)
-        && request.auth.uid in existing().participantIds
+      allow update: if isValidId(threadId)
         && isValidDmThread(incoming(), threadId)
         && incoming().participantIds == existing().participantIds
         && incoming().createdAt == existing().createdAt
@@ -352,27 +287,23 @@ service cloud.firestore {
       allow delete: if false;
 
       match /messages/{messageId} {
-        allow get: if isSignedIn()
-          && isValidId(threadId)
+        allow get: if isValidId(threadId)
           && isValidId(messageId)
-          && request.auth.uid in get(/databases/$(database)/documents/dmThreads/$(threadId)).data.participantIds;
+          && exists(/databases/$(database)/documents/dmThreads/$(threadId));
 
-        allow list: if isSignedIn()
-          && isValidId(threadId)
-          && request.auth.uid in get(/databases/$(database)/documents/dmThreads/$(threadId)).data.participantIds;
+        allow list: if isValidId(threadId)
+          && exists(/databases/$(database)/documents/dmThreads/$(threadId))
+          && request.query.limit <= 50;
 
-        allow create: if isVerifiedUser()
-          && isValidId(threadId)
+        allow create: if isValidId(threadId)
           && isValidId(messageId)
           && isValidDmMessage(incoming())
-          && incoming().senderId == request.auth.uid
           && incoming().createdAt == request.time
           && exists(/databases/$(database)/documents/dmThreads/$(threadId))
-          && request.auth.uid in get(/databases/$(database)/documents/dmThreads/$(threadId)).data.participantIds;
+          && incoming().senderId in get(/databases/$(database)/documents/dmThreads/$(threadId)).data.participantIds;
 
-        // Action: Participant consumes a view-once photo (terminal lock once viewed == true)
-        allow update: if isVerifiedUser()
-          && isValidId(threadId)
+        // Action: Consume a view-once photo (terminal lock once viewed == true)
+        allow update: if isValidId(threadId)
           && isValidId(messageId)
           && isValidDmMessage(incoming())
           && existing().kind == 'photo'
@@ -386,7 +317,7 @@ service cloud.firestore {
           && incoming().viewed == true
           && incoming().imageUrl == ''
           && incoming().diff(existing()).affectedKeys().hasOnly(['viewed', 'imageUrl'])
-          && request.auth.uid in get(/databases/$(database)/documents/dmThreads/$(threadId)).data.participantIds;
+          && exists(/databases/$(database)/documents/dmThreads/$(threadId));
 
         allow delete: if false;
       }

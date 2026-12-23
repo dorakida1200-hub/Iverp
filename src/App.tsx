@@ -1,5 +1,4 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { onAuthStateChanged, type User } from 'firebase/auth';
 import {
   Camera,
   Check,
@@ -52,11 +51,9 @@ import {
   VENUES,
   WEATHER_MODES,
 } from './data/gameData';
-import { auth, signInWithGoogle, signOutUser } from './firebase';
+import { getOrCreateGuestPlayerId } from './firebase';
 import {
   FirebaseMultiplayerClient,
-  loadSavedUserFromFirestore,
-  saveUserPrivateGraph,
   type DmThreadSummary,
   type OnlinePlayerSummary,
 } from './net/firebaseMultiplayer';
@@ -280,11 +277,8 @@ export default function App() {
   const [chatOpen, setChatOpen] = useState(true);
   const [chatFocused, setChatFocused] = useState(false);
   const [chatChannel, setChatChannel] = useState<'public' | 'private'>('public');
-  // Firebase Authentication State
-  const [authReady, setAuthReady] = useState(false);
-  const [authUser, setAuthUser] = useState<User | null>(null);
-  const [authLoading, setAuthLoading] = useState(false);
-  const [authError, setAuthError] = useState<string | null>(null);
+  // Open public guest player ID (no account or login required!)
+  const [guestUid] = useState<string>(() => getOrCreateGuestPlayerId());
   const [copiedInvite, setCopiedInvite] = useState(false);
 
   const [chatLogs, setChatLogs] = useState<Record<SceneId, ChatMessage[]>>({
@@ -340,94 +334,12 @@ export default function App() {
   const lastCachacaSipAtRef = useRef<number>(0);
   const lastThreadUpdatedRef = useRef<Record<string, number>>({});
   const activePrivateIdRef = useRef<string | null>(null);
-  const firestoreLoadedRef = useRef(false);
 
   useEffect(() => {
     activePrivateIdRef.current = activePrivateNpc?.id || null;
   }, [activePrivateNpc]);
 
-  // Firebase Auth listener + load saved cloud profile/friends/matches
-  useEffect(() => {
-    const unsub = onAuthStateChanged(auth, (user) => {
-      setAuthUser(user);
-      setAuthReady(true);
-      setAuthError(null);
-
-      if (!user) {
-        firestoreLoadedRef.current = false;
-        setScreen('creator');
-        return;
-      }
-
-      void loadSavedUserFromFirestore(user.uid)
-        .then((saved) => {
-          firestoreLoadedRef.current = true;
-          if (saved.profile) {
-            setProfile((prev) => ({ ...prev, ...saved.profile }));
-          } else {
-            const googleName = (user.displayName || '').trim().split(' ')[0]?.slice(0, 18);
-            const googlePhoto =
-              user.photoURL && user.photoURL.length <= 64000 ? user.photoURL : undefined;
-            setProfile((prev) => ({
-              ...prev,
-              name:
-                prev.name && prev.name !== DEFAULT_PROFILE.name
-                  ? prev.name
-                  : googleName || prev.name,
-              photoUrl: prev.photoUrl || googlePhoto,
-            }));
-          }
-          if (saved.avatarConfig) {
-            setAvatarConfig((prev) => ({ ...prev, ...saved.avatarConfig }));
-          }
-          if (saved.socialStatus) {
-            setSocialStatus(saved.socialStatus);
-          }
-          if (saved.friends.length > 0) {
-            setFriends(saved.friends);
-          }
-          if (saved.matches.length > 0) {
-            setMatches(saved.matches);
-          }
-        })
-        .catch(() => {
-          firestoreLoadedRef.current = true;
-        });
-    });
-    return unsub;
-  }, []);
-
-  const handleGoogleSignIn = useCallback(async () => {
-    setAuthLoading(true);
-    setAuthError(null);
-    try {
-      await signInWithGoogle();
-    } catch (err) {
-      const code = (err as { code?: string })?.code || '';
-      if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
-        setAuthError('Login cancelado. Clique novamente para entrar com sua conta Google.');
-      } else if (code === 'auth/unauthorized-domain') {
-        setAuthError(
-          'Domínio ainda não autorizado no Firebase Authentication. Adicione este domínio em Firebase Console → Authentication → Settings → Authorized domains.'
-        );
-      } else if (code === 'auth/popup-blocked') {
-        setAuthError('O navegador bloqueou o popup do Google. Libere popups para este site e tente de novo.');
-      } else {
-        setAuthError('Não foi possível entrar com o Google agora. Tente novamente.');
-      }
-    } finally {
-      setAuthLoading(false);
-    }
-  }, []);
-
-  const handleSignOut = useCallback(async () => {
-    mpRef.current?.disconnect();
-    mpRef.current = null;
-    await signOutUser();
-    setScreen('creator');
-  }, []);
-
-  // Persist save to localStorage + sync private friends/matches to Firestore
+  // Persist avatar, profile, friends, and matches locally in browser storage
   useEffect(() => {
     try {
       const payload: SavedState = {
@@ -442,11 +354,6 @@ export default function App() {
       // Ignore storage errors
     }
   }, [profile, avatarConfig, friends, matches, socialStatus]);
-
-  useEffect(() => {
-    if (!authUser || !firestoreLoadedRef.current) return;
-    void saveUserPrivateGraph(authUser.uid, friends, matches).catch(() => {});
-  }, [authUser, friends, matches]);
 
   // Virtual Joystick State
   const [isTouchDevice, setIsTouchDevice] = useState(false);
@@ -2137,10 +2044,10 @@ export default function App() {
     void mpRef.current?.sendAvatarUpdate(profile, avatarConfig, socialStatus);
   }, [avatarConfig, currentSceneId, screen, rebuildPlayerAndPet, profile, socialStatus]);
 
-  // Real-Time Firebase Firestore Multiplayer Connection (Works on Vercel & everywhere!)
+  // Real-Time Firebase Firestore Multiplayer Connection (Open Public — Works on Vercel & everywhere!)
   useEffect(() => {
-    if (screen !== 'world' || !authUser) return;
-    const myUid = authUser.uid;
+    if (screen !== 'world') return;
+    const myUid = guestUid;
 
     const mp = new FirebaseMultiplayerClient(myUid, {
       onOnlinePlayersChanged: (allOthers, roomOthers, totalOnline) => {
@@ -2320,7 +2227,7 @@ export default function App() {
       soundscape.setEnabled(false);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [screen, authUser?.uid]);
+  }, [screen, guestUid]);
 
   // Live subscription for the currently opened Private Chat modal
   useEffect(() => {
@@ -2778,9 +2685,9 @@ export default function App() {
   }, []);
 
   // =========================================================================
-  // RENDER: 1. MOSCOOL AVATAR CREATOR (WITH GOOGLE LOGIN)
+  // RENDER: 1. MOSCOOL AVATAR CREATOR (OPEN PUBLIC — NO ACCOUNT NEEDED)
   // =========================================================================
-  if (screen === 'creator' || !authUser) {
+  if (screen === 'creator') {
     return (
       <AvatarCreatorScreen
         profile={profile}
@@ -2789,19 +2696,7 @@ export default function App() {
         setAvatarConfig={setAvatarConfig}
         toggleAccessory={toggleAccessory}
         hasRewardAura={false}
-        authReady={authReady}
-        authUser={
-          authUser
-            ? { uid: authUser.uid, displayName: authUser.displayName, email: authUser.email }
-            : null
-        }
-        authLoading={authLoading}
-        authError={authError}
-        onGoogleSignIn={() => void handleGoogleSignIn()}
-        onSignOut={() => void handleSignOut()}
-        onEnterWorld={() => {
-          if (authUser) setScreen('world');
-        }}
+        onEnterWorld={() => setScreen('world')}
       />
     );
   }

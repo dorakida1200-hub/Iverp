@@ -2,337 +2,107 @@
   "entities": {
     "Player": {
       "title": "Player",
-      "description": "Public in-game avatar, live room presence, position, and emote state for a real authenticated player. Contains no PII.",
+      "description": "Public real-time 3D avatar, room location, coordinates, and social status for an active guest player (no PII or account required).",
       "type": "object",
       "properties": {
-        "uid": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 128,
-          "pattern": "^[a-zA-Z0-9_\\-]+$",
-          "description": "Firebase Auth UID of the player."
-        },
-        "online": {
-          "type": "boolean",
-          "description": "Whether the player is currently active in the 3D world."
-        },
-        "room": {
-          "type": "string",
-          "enum": ["street", "estacao", "bar", "partage", "balada", "cafe"],
-          "description": "Current scene/room ID."
-        },
-        "x": {
-          "type": "number",
-          "description": "World X coordinate."
-        },
-        "z": {
-          "type": "number",
-          "description": "World Z coordinate."
-        },
-        "rotY": {
-          "type": "number",
-          "description": "Avatar Y-axis facing rotation in radians."
-        },
-        "emote": {
-          "type": "string",
-          "maxLength": 24,
-          "description": "Active emote or dance ID."
-        },
-        "hasDrink": {
-          "type": "boolean",
-          "description": "Whether the player is holding a drink or consumable."
-        },
-        "isMoving": {
-          "type": "boolean",
-          "description": "Whether the player is currently walking or riding."
-        },
-        "isSprinting": {
-          "type": "boolean",
-          "description": "Whether the player is currently sprinting."
-        },
-        "socialStatus": {
-          "type": "string",
-          "enum": ["chat", "drinks", "dance", "flirt", "chill"],
-          "description": "Public hangout status mood."
-        },
-        "name": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 24,
-          "description": "Display nickname inside Moscool."
-        },
-        "identity": {
-          "type": "string",
-          "maxLength": 32,
-          "description": "Optional identity label."
-        },
-        "pronouns": {
-          "type": "string",
-          "maxLength": 20,
-          "description": "Display pronouns."
-        },
-        "bio": {
-          "type": "string",
-          "maxLength": 60,
-          "description": "Short public bio."
-        },
-        "flag": {
-          "type": "string",
-          "maxLength": 24,
-          "description": "Badge/flag ID."
-        },
-        "photoUrl": {
-          "type": "string",
-          "maxLength": 65000,
-          "description": "Optional compact profile photo URL or compressed JPEG data URL."
-        },
-        "avatar": {
-          "type": "object",
-          "description": "3D avatar customization configuration map."
-        },
-        "lastSeenAt": {
-          "type": "string",
-          "format": "date-time",
-          "description": "Server timestamp of latest presence heartbeat or movement."
-        },
-        "createdAt": {
-          "type": "string",
-          "format": "date-time",
-          "description": "Server timestamp when player record was first created."
-        }
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "online": { "type": "boolean" },
+        "room": { "type": "string", "enum": ["street", "estacao", "bar", "partage", "balada", "cafe"] },
+        "x": { "type": "number" },
+        "z": { "type": "number" },
+        "rotY": { "type": "number" },
+        "emote": { "type": "string", "minLength": 1, "maxLength": 24 },
+        "hasDrink": { "type": "boolean" },
+        "isMoving": { "type": "boolean" },
+        "isSprinting": { "type": "boolean" },
+        "socialStatus": { "type": "string", "enum": ["chat", "drinks", "dance", "flirt", "chill"] },
+        "name": { "type": "string", "minLength": 1, "maxLength": 24 },
+        "identity": { "type": "string", "maxLength": 32 },
+        "pronouns": { "type": "string", "maxLength": 20 },
+        "bio": { "type": "string", "maxLength": 60 },
+        "flag": { "type": "string", "maxLength": 24 },
+        "photoUrl": { "type": "string", "maxLength": 65000 },
+        "avatar": { "type": "object" },
+        "lastSeenAt": { "type": "string", "format": "date-time" },
+        "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": [
-        "uid",
-        "online",
-        "room",
-        "x",
-        "z",
-        "rotY",
-        "emote",
-        "hasDrink",
-        "isMoving",
-        "isSprinting",
-        "socialStatus",
-        "name",
-        "identity",
-        "pronouns",
-        "bio",
-        "flag",
-        "avatar",
-        "lastSeenAt",
-        "createdAt"
+        "uid", "online", "room", "x", "z", "rotY", "emote",
+        "hasDrink", "isMoving", "isSprinting", "socialStatus",
+        "name", "identity", "pronouns", "bio", "flag", "avatar",
+        "lastSeenAt", "createdAt"
       ]
-    },
-    "UserPrivate": {
-      "title": "UserPrivate",
-      "description": "Owner-only persisted social graph (friends and matches).",
-      "type": "object",
-      "properties": {
-        "uid": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 128,
-          "pattern": "^[a-zA-Z0-9_\\-]+$"
-        },
-        "friends": {
-          "type": "array",
-          "description": "Bounded list of friend player UIDs (max 100)."
-        },
-        "matches": {
-          "type": "array",
-          "description": "Bounded list of matched player UIDs (max 100)."
-        },
-        "createdAt": {
-          "type": "string",
-          "format": "date-time"
-        },
-        "updatedAt": {
-          "type": "string",
-          "format": "date-time"
-        }
-      },
-      "required": ["uid", "friends", "matches", "createdAt", "updatedAt"]
     },
     "Room": {
       "title": "Room",
-      "description": "Scene room anchor document for public chat subcollections.",
+      "description": "Parent document representing one of the 6 public 3D spaces in Moscool.",
       "type": "object",
       "properties": {
-        "roomId": {
-          "type": "string",
-          "enum": ["street", "estacao", "bar", "partage", "balada", "cafe"]
-        },
-        "createdAt": {
-          "type": "string",
-          "format": "date-time"
-        },
-        "updatedAt": {
-          "type": "string",
-          "format": "date-time"
-        }
+        "roomId": { "type": "string", "enum": ["street", "estacao", "bar", "partage", "balada", "cafe"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["roomId", "createdAt", "updatedAt"]
     },
     "RoomMessage": {
       "title": "RoomMessage",
-      "description": "Real-time public chat message in a room.",
+      "description": "Public live chat or celebration message sent inside a specific room.",
       "type": "object",
       "properties": {
-        "senderId": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 128,
-          "pattern": "^[a-zA-Z0-9_\\-]+$"
-        },
-        "senderName": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 24
-        },
-        "room": {
-          "type": "string",
-          "enum": ["street", "estacao", "bar", "partage", "balada", "cafe"]
-        },
-        "text": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 180
-        },
-        "kind": {
-          "type": "string",
-          "enum": ["chat", "toast", "dance", "icebreaker"]
-        },
-        "createdAt": {
-          "type": "string",
-          "format": "date-time"
-        }
+        "senderId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "senderName": { "type": "string", "minLength": 1, "maxLength": 24 },
+        "room": { "type": "string", "enum": ["street", "estacao", "bar", "partage", "balada", "cafe"] },
+        "text": { "type": "string", "minLength": 1, "maxLength": 180 },
+        "kind": { "type": "string", "enum": ["chat", "toast", "dance", "icebreaker"] },
+        "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["senderId", "senderName", "room", "text", "kind", "createdAt"]
     },
     "Interaction": {
       "title": "Interaction",
-      "description": "Live player-to-player social event (poke, hug, toast, dance invite, match, friend request, friend accept).",
+      "description": "Real-time directed social interaction delivered to a player's inbox subcollection.",
       "type": "object",
       "properties": {
-        "fromId": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 128,
-          "pattern": "^[a-zA-Z0-9_\\-]+$"
-        },
-        "fromName": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 24
-        },
-        "toId": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 128,
-          "pattern": "^[a-zA-Z0-9_\\-]+$"
-        },
-        "kind": {
-          "type": "string",
-          "enum": ["poke", "hug", "drink", "dance", "match", "friend_request", "friend_accept"]
-        },
-        "payload": {
-          "type": "string",
-          "maxLength": 64
-        },
-        "room": {
-          "type": "string",
-          "enum": ["street", "estacao", "bar", "partage", "balada", "cafe"]
-        },
-        "createdAt": {
-          "type": "string",
-          "format": "date-time"
-        }
+        "fromId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "fromName": { "type": "string", "minLength": 1, "maxLength": 24 },
+        "toId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "kind": { "type": "string", "enum": ["poke", "hug", "drink", "dance", "match", "friend_request", "friend_accept"] },
+        "payload": { "type": "string", "maxLength": 64 },
+        "room": { "type": "string", "enum": ["street", "estacao", "bar", "partage", "balada", "cafe"] },
+        "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["fromId", "fromName", "toId", "kind", "payload", "room", "createdAt"]
     },
     "DmThread": {
       "title": "DmThread",
-      "description": "Private 1-to-1 conversation container between two real players.",
+      "description": "1-to-1 chat thread metadata between two active players.",
       "type": "object",
       "properties": {
-        "participantIds": {
-          "type": "array",
-          "description": "Exactly 2 sorted player UIDs."
-        },
-        "lastSenderId": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 128,
-          "pattern": "^[a-zA-Z0-9_\\-]+$"
-        },
-        "lastSenderName": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 24
-        },
-        "lastPreview": {
-          "type": "string",
-          "maxLength": 100
-        },
-        "createdAt": {
-          "type": "string",
-          "format": "date-time"
-        },
-        "updatedAt": {
-          "type": "string",
-          "format": "date-time"
-        }
+        "participantIds": { "type": "array" },
+        "lastSenderId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "lastSenderName": { "type": "string", "minLength": 1, "maxLength": 24 },
+        "lastPreview": { "type": "string", "maxLength": 100 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["participantIds", "lastSenderId", "lastSenderName", "lastPreview", "createdAt", "updatedAt"]
     },
     "DmMessage": {
       "title": "DmMessage",
-      "description": "Private message (text, voice note, photo, or view-once 1x photo) inside a DmThread.",
+      "description": "Message inside a 1-to-1 chat thread (text, voice, photo, view-once photo, poke).",
       "type": "object",
       "properties": {
-        "senderId": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 128,
-          "pattern": "^[a-zA-Z0-9_\\-]+$"
-        },
-        "senderName": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 24
-        },
-        "kind": {
-          "type": "string",
-          "enum": ["text", "voice", "photo", "poke"]
-        },
-        "text": {
-          "type": "string",
-          "maxLength": 400
-        },
-        "audioUrl": {
-          "type": "string",
-          "maxLength": 240000
-        },
-        "audioDuration": {
-          "type": "number"
-        },
-        "isSynthVoice": {
-          "type": "boolean"
-        },
-        "imageUrl": {
-          "type": "string",
-          "maxLength": 240000
-        },
-        "viewOnce": {
-          "type": "boolean"
-        },
-        "viewed": {
-          "type": "boolean"
-        },
-        "createdAt": {
-          "type": "string",
-          "format": "date-time"
-        }
+        "senderId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "senderName": { "type": "string", "minLength": 1, "maxLength": 24 },
+        "kind": { "type": "string", "enum": ["text", "voice", "photo", "poke"] },
+        "text": { "type": "string", "maxLength": 400 },
+        "audioUrl": { "type": "string", "maxLength": 240000 },
+        "audioDuration": { "type": "number" },
+        "isSynthVoice": { "type": "boolean" },
+        "imageUrl": { "type": "string", "maxLength": 240000 },
+        "viewOnce": { "type": "boolean" },
+        "viewed": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["senderId", "senderName", "kind", "createdAt"]
     }
@@ -340,31 +110,27 @@
   "firestore": {
     "/players/{playerId}": {
       "schema": { "$ref": "#/entities/Player" },
-      "description": "Live public presence, coordinates, emote, and avatar for real online players."
+      "description": "Public live presence and 3D avatar data for real guest players online (zero PII)."
     },
-    "/userPrivate/{userId}": {
-      "schema": { "$ref": "#/entities/UserPrivate" },
-      "description": "Owner-only friends and matches lists."
+    "/players/{playerId}/interactions/{interactionId}": {
+      "schema": { "$ref": "#/entities/Interaction" },
+      "description": "Directed live social interactions (poke, hug, toast, dance, match, friend request) in the recipient player's inbox."
     },
     "/rooms/{roomId}": {
       "schema": { "$ref": "#/entities/Room" },
-      "description": "Anchor document for each valid Moscool room."
+      "description": "Parent room documents for the 6 Moscool spaces."
     },
     "/rooms/{roomId}/messages/{messageId}": {
       "schema": { "$ref": "#/entities/RoomMessage" },
-      "description": "Public chat messages for a specific room."
-    },
-    "/interactions/{interactionId}": {
-      "schema": { "$ref": "#/entities/Interaction" },
-      "description": "Directed live interactions (pokes, hugs, toasts, dance invites, matches, friend requests)."
+      "description": "Live public room chat messages."
     },
     "/dmThreads/{threadId}": {
       "schema": { "$ref": "#/entities/DmThread" },
-      "description": "Private 1-to-1 DM metadata between two real players."
+      "description": "Deterministic 1-to-1 chat thread metadata between two active players."
     },
     "/dmThreads/{threadId}/messages/{messageId}": {
       "schema": { "$ref": "#/entities/DmMessage" },
-      "description": "Private DM messages between thread participants."
+      "description": "Messages inside a 1-to-1 chat thread."
     }
   }
 }
