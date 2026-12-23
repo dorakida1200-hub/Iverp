@@ -1,0 +1,3108 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Mossoró 3D — Cidade Social & Rolês</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@500;600;700;800&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+  <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+  <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+  <script src="https://unpkg.com/lucide@0.344.0/dist/umd/lucide.min.js"></script>
+  <style>
+    * { box-sizing: border-box; }
+    html, body, #root {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      min-height: 100vh;
+      overflow: hidden;
+      font-family: 'Plus Jakarta Sans', system-ui, sans-serif;
+      background: #0f172a;
+      user-select: none;
+      -webkit-user-select: none;
+    }
+    h1, h2, h3, .font-display {
+      font-family: 'Outfit', system-ui, sans-serif;
+    }
+    .glass {
+      background: rgba(15, 23, 42, 0.72);
+      backdrop-filter: blur(14px);
+      -webkit-backdrop-filter: blur(14px);
+      border: 1px solid rgba(255, 255, 255, 0.14);
+    }
+    .glass-light {
+      background: rgba(255, 255, 255, 0.88);
+      backdrop-filter: blur(14px);
+      -webkit-backdrop-filter: blur(14px);
+      border: 1px solid rgba(255, 255, 255, 0.45);
+    }
+    .custom-scroll::-webkit-scrollbar { width: 5px; height: 5px; }
+    .custom-scroll::-webkit-scrollbar-track { background: transparent; }
+    .custom-scroll::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.22); border-radius: 999px; }
+    @keyframes popIn {
+      0% { transform: translate(-50%, -90%) scale(0.75); opacity: 0; }
+      100% { transform: translate(-50%, -100%) scale(1); opacity: 1; }
+    }
+    .bubble-anim {
+      animation: popIn 0.22s cubic-bezier(0.34, 1.56, 0.64, 1) forwards;
+    }
+    @keyframes floatSlow {
+      0%, 100% { transform: translateY(0px); }
+      50% { transform: translateY(-4px); }
+    }
+    .float-slow { animation: floatSlow 2.6s ease-in-out infinite; }
+  </style>
+</head>
+<body>
+  <div id="root"></div>
+
+  <script type="text/babel">
+    const { useState, useEffect, useRef, useMemo, useCallback } = React;
+
+    // =========================================================================
+    // LUCIDE ICON WRAPPER (Safe SVG rendering from lucide UMD)
+    // =========================================================================
+    const Icon = ({ name, size = 18, className = '', strokeWidth = 2 }) => {
+      const ref = useRef(null);
+      useEffect(() => {
+        if (!ref.current || !window.lucide) return;
+        const pascal = name
+          .split('-')
+          .map(s => s.charAt(0).toUpperCase() + s.slice(1))
+          .join('');
+        const iconData = window.lucide.icons?.[pascal] || window.lucide.icons?.[name];
+        if (iconData) {
+          const svg = window.lucide.createElement(iconData);
+          svg.setAttribute('width', size);
+          svg.setAttribute('height', size);
+          svg.setAttribute('stroke-width', strokeWidth);
+          if (className) svg.setAttribute('class', className);
+          ref.current.innerHTML = '';
+          ref.current.appendChild(svg);
+        }
+      }, [name, size, className, strokeWidth]);
+      return <span ref={ref} className="inline-flex items-center justify-center shrink-0" style={{ width: size, height: size }} />;
+    };
+
+    // =========================================================================
+    // CONSTANTS & GAME DATA (MOSSORÓ 3D)
+    // =========================================================================
+    const IDENTITIES = [
+      'Homem', 'Mulher', 'Trans', 'Gay', 'Não-Binário', 'Drag/Artístico', 'Livre'
+    ];
+
+    const PRONOUN_PRESETS = ['Ele/Dele', 'Ela/Dela', 'Elu/Delu', 'Qualquer'];
+
+    const BIO_PRESETS = [
+      'Bora tomar uma!',
+      'Só observando o rolê',
+      'Aberto a conhecer gente',
+      'Partiu pista de dança!',
+      'Procurando companhia pro café'
+    ];
+
+    const FLAGS = [
+      { id: 'none', label: 'Sem crachá', emoji: '', color: '#64748b' },
+      { id: 'rainbow', label: 'Orgulho', emoji: '🏳️‍🌈', color: '#ec4899' },
+      { id: 'trans', label: 'Trans', emoji: '🏳️‍⚧️', color: '#38bdf8' },
+      { id: 'nb', label: 'Não-Binário', emoji: '💛', color: '#eab308' },
+      { id: 'nordeste', label: 'Mossoró/NE', emoji: '🌵', color: '#f97316' },
+      { id: 'star', label: 'VIP Rolê', emoji: '✨', color: '#a855f7' }
+    ];
+
+    const SKIN_TONES = [
+      '#fde2c8', '#f5cba7', '#e5b887', '#d2996c', '#b57c50', '#8d5524', '#6b3e1b', '#4a2810'
+    ];
+
+    const HAIR_STYLES = [
+      { id: 'curto', label: 'Curto' },
+      { id: 'longo', label: 'Longo' },
+      { id: 'cacheado', label: 'Cacheado' },
+      { id: 'afro', label: 'Afro' },
+      { id: 'moicano', label: 'Moicano' },
+      { id: 'trancas', label: 'Tranças' },
+      { id: 'careca', label: 'Raspado' }
+    ];
+
+    const HAIR_COLORS = [
+      '#1e1b18', '#4a2c18', '#a0522d', '#e6be6a', '#c93b2b', '#ec4899', '#38bdf8', '#a855f7', '#22c55e', '#f8fafc'
+    ];
+
+    const OUTFIT_STYLES = [
+      { id: 'casual', label: 'Casual' },
+      { id: 'balada', label: 'Look Balada' },
+      { id: 'streetwear', label: 'Streetwear' },
+      { id: 'elegante', label: 'Elegante' },
+      { id: 'verao', label: 'Verão Mossoró' }
+    ];
+
+    const CLOTH_COLORS = [
+      '#ef4444', '#f97316', '#eab308', '#22c55e', '#06b6d4', '#3b82f6', '#8b5cf6', '#ec4899', '#f8fafc', '#1e293b'
+    ];
+
+    const BODIES = [
+      { id: 'padrao', label: 'Padrão' },
+      { id: 'atletico', label: 'Atlético' },
+      { id: 'curvilineo', label: 'Curvilíneo' },
+      { id: 'slim', label: 'Slim' }
+    ];
+
+    const ACCESSORIES = [
+      { id: 'oculos', label: 'Óculos Escuros', emoji: '🕶️' },
+      { id: 'chapeu_nordestino', label: 'Chapéu Nordestino', emoji: '🤠' },
+      { id: 'bone', label: 'Boné', emoji: '🧢' },
+      { id: 'correntes', label: 'Correntes', emoji: '⛓️' },
+      { id: 'coroa', label: 'Coroa', emoji: '👑' },
+      { id: 'bolsa', label: 'Bolsa', emoji: '👜' },
+      { id: 'fone', label: 'Fone de Ouvido', emoji: '🎧' }
+    ];
+
+    const VENUES = [
+      {
+        id: 'estacao',
+        name: 'Estação das Artes Elizeu Ventania',
+        shortName: 'Estação das Artes',
+        icon: 'music',
+        emoji: '🎪',
+        color: '#f97316',
+        pos: { x: -22, z: -18 },
+        doorPos: { x: -22, z: -11.4 },
+        spawnOutside: { x: -22, z: -8.8 },
+        spawnInside: { x: 0, z: 10 },
+        actionLabel: 'Subir no Palco e Dançar',
+        actionEmoji: '🎤',
+        vibe: 'Forró, Piseiro & Grandes Shows'
+      },
+      {
+        id: 'bar',
+        name: 'Bar da Av. João da Escóssia',
+        shortName: 'Bar João da Escóssia',
+        icon: 'beer',
+        emoji: '🍻',
+        color: '#eab308',
+        pos: { x: 22, z: -18 },
+        doorPos: { x: 22, z: -11.4 },
+        spawnOutside: { x: 22, z: -8.8 },
+        spawnInside: { x: 0, z: 9.5 },
+        actionLabel: 'Pedir Drink no Balcão',
+        actionEmoji: '🍹',
+        vibe: 'Cerveja Gelada, Espetinho & Voz e Violão'
+      },
+      {
+        id: 'partage',
+        name: 'Partage Shopping Mossoró',
+        shortName: 'Partage Shopping',
+        icon: 'shopping-bag',
+        emoji: '🛍️',
+        color: '#06b6d4',
+        pos: { x: -22, z: 18 },
+        doorPos: { x: -22, z: 11.4 },
+        spawnOutside: { x: -22, z: 8.8 },
+        spawnInside: { x: 0, z: 10 },
+        actionLabel: 'Abrir Provador da Loja',
+        actionEmoji: '👗',
+        vibe: 'Vitrines, Looks & Praça de Alimentação'
+      },
+      {
+        id: 'balada',
+        name: 'Balada & Lounge Neon Mossoró',
+        shortName: 'Balada Neon',
+        icon: 'sparkles',
+        emoji: '🪩',
+        color: '#ec4899',
+        pos: { x: 22, z: 18 },
+        doorPos: { x: 22, z: 11.4 },
+        spawnOutside: { x: 22, z: 8.8 },
+        spawnInside: { x: 0, z: 9.5 },
+        actionLabel: 'Ativar Modo Festa / DJ',
+        actionEmoji: '🎧',
+        vibe: 'Pista LED, DJ ao Vivo & Área VIP'
+      },
+      {
+        id: 'cafe',
+        name: 'Café Cultural da Praça',
+        shortName: 'Café da Praça',
+        icon: 'coffee',
+        emoji: '☕',
+        color: '#10b981',
+        pos: { x: 0, z: -26 },
+        doorPos: { x: 0, z: -20.4 },
+        spawnOutside: { x: 0, z: -17.5 },
+        spawnInside: { x: 0, z: 8.5 },
+        actionLabel: 'Sentar na Mesa de Paquera',
+        actionEmoji: '💕',
+        vibe: 'Café Artesanal, Livros & Bate-Papo'
+      }
+    ];
+
+    const WEATHER_MODES = {
+      sun: {
+        id: 'sun',
+        label: 'Sol de Mossoró',
+        emoji: '☀️',
+        sky: 0x60c5ff,
+        fog: 0x8ad6ff,
+        ambient: 0xfff5e4,
+        ambientInt: 0.85,
+        sunColor: 0xfff3d1,
+        sunInt: 1.15,
+        sunPos: [30, 45, 25],
+        night: false
+      },
+      sunset: {
+        id: 'sunset',
+        label: 'Pôr do Sol Dourado',
+        emoji: '🌅',
+        sky: 0xf97316,
+        fog: 0xfdba74,
+        ambient: 0xffd1a9,
+        ambientInt: 0.72,
+        sunColor: 0xff7b39,
+        sunInt: 1.1,
+        sunPos: [-40, 14, -20],
+        night: false
+      },
+      night: {
+        id: 'night',
+        label: 'Noite de Rolê',
+        emoji: '🌃',
+        sky: 0x0b1026,
+        fog: 0x111936,
+        ambient: 0x475589,
+        ambientInt: 0.55,
+        sunColor: 0x93c5fd,
+        sunInt: 0.45,
+        sunPos: [-20, 35, -15],
+        night: true
+      }
+    };
+
+    const EMOTES = [
+      { id: 'dance', emoji: '💃', label: 'Dançar' },
+      { id: 'wave', emoji: '👋', label: 'Acenar' },
+      { id: 'kiss', emoji: '😘', label: 'Beijo' },
+      { id: 'toast', emoji: '🍻', label: 'Brindar' },
+      { id: 'laugh', emoji: '😂', label: 'Gargalhar' },
+      { id: 'sit', emoji: '🪑', label: 'Sentar' },
+      { id: 'pose', emoji: '📸', label: 'Pose' }
+    ];
+
+    const MISSIONS_DEF = [
+      { id: 'visit_3', title: 'Turista de Mossoró', desc: 'Entre em 3 ambientes fechados diferentes', target: 3 },
+      { id: 'estacao_stage', title: 'Estrela do Palco', desc: 'Dance no palco da Estação das Artes', target: 1 },
+      { id: 'bar_drink', title: 'Rolê na João da Escóssia', desc: 'Pague ou peça um drink no Bar', target: 1 },
+      { id: 'first_match', title: 'Coração Quente', desc: 'Dê Match ❤️ com alguém no rolê', target: 1 }
+    ];
+
+    const NPC_TEMPLATES = [
+      {
+        id: 'npc_1', name: 'Kauã', identity: 'Gay', pronouns: 'Ele/Dele', flag: 'rainbow',
+        bio: 'Aberto a conhecer gente e tomar uma!',
+        avatar: { body: 'atletico', skin: '#d2996c', hairStyle: 'moicano', hairColor: '#ec4899', outfit: 'balada', topColor: '#ec4899', bottomColor: '#1e293b', shoeColor: '#f8fafc', accessories: ['oculos', 'correntes'] },
+        phrases: ['Amei teu look, arrasou!', 'Quem vamos pra Balada Neon hoje?', 'Esse calor de Mossoró pede uma gelada!', 'Bora fechar no Partage?']
+      },
+      {
+        id: 'npc_2', name: 'Luaninha', identity: 'Trans', pronouns: 'Ela/Dela', flag: 'trans',
+        bio: 'Rainha da Estação das Artes ✨',
+        avatar: { body: 'curvilineo', skin: '#b57c50', hairStyle: 'longo', hairColor: '#e6be6a', outfit: 'elegante', topColor: '#a855f7', bottomColor: '#1e293b', shoeColor: '#ec4899', accessories: ['bolsa', 'coroa'] },
+        phrases: ['Mossoró tá servindo tudo hoje!', 'Vem dançar um piseiro comigo!', 'Adorei sua vibe!', 'Já foi no Café da Praça?']
+      },
+      {
+        id: 'npc_3', name: 'Matheus', identity: 'Homem', pronouns: 'Ele/Dele', flag: 'nordeste',
+        bio: 'Espetinho + cerveja trincando',
+        avatar: { body: 'padrao', skin: '#e5b887', hairStyle: 'curto', hairColor: '#4a2c18', outfit: 'verao', topColor: '#06b6d4', bottomColor: '#f8fafc', shoeColor: '#f97316', accessories: ['chapeu_nordestino'] },
+        phrases: ['Eita solzão bom de Mossoró!', 'Bora ali na João da Escóssia!', 'Tô só esperando a banda começar.', 'Chega mais, meu consagrado!']
+      },
+      {
+        id: 'npc_4', name: 'Duda', identity: 'Não-Binário', pronouns: 'Elu/Delu', flag: 'nb',
+        bio: 'Café, livros e rolês aleatórios',
+        avatar: { body: 'slim', skin: '#fde2c8', hairStyle: 'cacheado', hairColor: '#38bdf8', outfit: 'streetwear', topColor: '#eab308', bottomColor: '#1e293b', shoeColor: '#22c55e', accessories: ['fone', 'bone'] },
+        phrases: ['O som daqui tá perfeito!', 'Alguém anima um café cultural?', 'Curti seu estilo!', 'Tô explorando todos os lugares!']
+      },
+      {
+        id: 'npc_5', name: 'Raíssa', identity: 'Mulher', pronouns: 'Ela/Dela', flag: 'star',
+        bio: 'Sempre pronta pra uma foto 📸',
+        avatar: { body: 'curvilineo', skin: '#6b3e1b', hairStyle: 'afro', hairColor: '#1e1b18', outfit: 'casual', topColor: '#ef4444', bottomColor: '#3b82f6', shoeColor: '#f8fafc', accessories: ['oculos', 'bolsa'] },
+        phrases: ['Gente, o pôr do sol aqui é tudo!', 'Bora tirar uma foto na Praça!', 'Quem paga o próximo drink?', 'Tô amando esse rolê!']
+      },
+      {
+        id: 'npc_6', name: 'Vitor Drag', identity: 'Drag/Artístico', pronouns: 'Ela/Ele', flag: 'rainbow',
+        bio: 'Brilho, close e muita música!',
+        avatar: { body: 'atletico', skin: '#f5cba7', hairStyle: 'trancas', hairColor: '#a855f7', outfit: 'balada', topColor: '#22c55e', bottomColor: '#ec4899', shoeColor: '#eab308', accessories: ['coroa', 'correntes'] },
+        phrases: ['Close certo na Estação!', 'Solta o som, DJ!', 'Arrasou demais, ícone!', 'Hoje ninguém fica parado!']
+      },
+      {
+        id: 'npc_7', name: 'Gabriel', identity: 'Livre', pronouns: 'Ele/Dele', flag: 'nordeste',
+        bio: 'De boa na praça ouvindo um som',
+        avatar: { body: 'padrao', skin: '#8d5524', hairStyle: 'careca', hairColor: '#1e1b18', outfit: 'streetwear', topColor: '#f97316', bottomColor: '#1e293b', shoeColor: '#ef4444', accessories: ['fone'] },
+        phrases: ['Sextou em Mossoró!', 'Partiu dar um rolê na avenida?', 'Tô curtindo a brisa da praça.', 'Qual a boa de hoje?']
+      },
+      {
+        id: 'npc_8', name: 'Bia', identity: 'Mulher', pronouns: 'Ela/Dela', flag: 'rainbow',
+        bio: 'Amante de compras no Partage',
+        avatar: { body: 'slim', skin: '#d2996c', hairStyle: 'longo', hairColor: '#c93b2b', outfit: 'verao', topColor: '#ec4899', bottomColor: '#f8fafc', shoeColor: '#ec4899', accessories: ['oculos'] },
+        phrases: ['As vitrines do Partage tão lindas!', 'Bora renovar o look!', 'Amei seu cabelo!', 'Tô procurando meu match de hoje ❤️']
+      }
+    ];
+
+    // =========================================================================
+    // THREE.JS HELPERS: DISPOSE, CANVAS TEXTURE, AVATAR BUILDER
+    // =========================================================================
+    function disposeObject3D(root) {
+      if (!root) return;
+      root.traverse((obj) => {
+        if (obj.geometry) obj.geometry.dispose();
+        if (obj.material) {
+          const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+          mats.forEach((m) => {
+            if (m.map) m.map.dispose();
+            if (m.emissiveMap) m.emissiveMap.dispose();
+            m.dispose();
+          });
+        }
+      });
+    }
+
+    function createSignTexture(text, bgColor = '#1e293b', textColor = '#ffffff', accentColor = '#f97316', width = 512, height = 128) {
+      const canvas = document.createElement('canvas');
+      canvas.width = width;
+      canvas.height = height;
+      const ctx = canvas.getContext('2d');
+      ctx.fillStyle = bgColor;
+      ctx.fillRect(0, 0, width, height);
+      ctx.strokeStyle = accentColor;
+      ctx.lineWidth = 8;
+      ctx.strokeRect(6, 6, width - 12, height - 12);
+      ctx.fillStyle = textColor;
+      ctx.font = 'bold 34px Outfit, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(text, width / 2, height / 2);
+      const tex = new THREE.CanvasTexture(canvas);
+      tex.needsUpdate = true;
+      return tex;
+    }
+
+    function createAvatarMesh(config, hasRewardAura = false) {
+      const group = new THREE.Group();
+      const skinMat = new THREE.MeshStandardMaterial({ color: config.skin || '#d2996c', roughness: 0.65 });
+      const topMat = new THREE.MeshStandardMaterial({ color: config.topColor || '#ec4899', roughness: 0.55 });
+      const bottomMat = new THREE.MeshStandardMaterial({ color: config.bottomColor || '#1e293b', roughness: 0.65 });
+      const shoeMat = new THREE.MeshStandardMaterial({ color: config.shoeColor || '#f8fafc', roughness: 0.5 });
+      const hairMat = new THREE.MeshStandardMaterial({ color: config.hairColor || '#1e1b18', roughness: 0.7 });
+
+      // Body proportions by silhouette
+      let sx = 1, sz = 1;
+      if (config.body === 'atletico') { sx = 1.14; sz = 1.08; }
+      else if (config.body === 'curvilineo') { sx = 1.08; sz = 1.15; }
+      else if (config.body === 'slim') { sx = 0.86; sz = 0.88; }
+
+      // Torso
+      const torsoGroup = new THREE.Group();
+      torsoGroup.position.y = 1.05;
+      const torsoGeo = new THREE.CylinderGeometry(0.32 * sx, 0.28 * sx, 0.72, 12);
+      const torso = new THREE.Mesh(torsoGeo, topMat);
+      torso.scale.set(1, 1, sz);
+      torso.castShadow = true;
+      torsoGroup.add(torso);
+
+      // Outfit details
+      if (config.outfit === 'elegante') {
+        const tie = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.38, 0.05), new THREE.MeshStandardMaterial({ color: '#eab308' }));
+        tie.position.set(0, 0.05, 0.28 * sz);
+        torsoGroup.add(tie);
+      } else if (config.outfit === 'balada') {
+        const belt = new THREE.Mesh(new THREE.CylinderGeometry(0.295 * sx, 0.295 * sx, 0.08, 12), new THREE.MeshStandardMaterial({ color: '#f8fafc', emissive: '#ec4899', emissiveIntensity: 0.4 }));
+        belt.position.y = -0.28;
+        belt.scale.set(1, 1, sz);
+        torsoGroup.add(belt);
+      } else if (config.outfit === 'verao') {
+        const collar = new THREE.Mesh(new THREE.TorusGeometry(0.18 * sx, 0.04, 8, 16), new THREE.MeshStandardMaterial({ color: '#fde047' }));
+        collar.rotation.x = Math.PI / 2;
+        collar.position.y = 0.34;
+        torsoGroup.add(collar);
+      }
+
+      // Accessory: Correntes
+      if (config.accessories?.includes('correntes')) {
+        const chain = new THREE.Mesh(new THREE.TorusGeometry(0.2 * sx, 0.032, 8, 16), new THREE.MeshStandardMaterial({ color: '#fbbf24', metalness: 0.8, roughness: 0.2 }));
+        chain.rotation.x = Math.PI / 2.4;
+        chain.position.set(0, 0.24, 0.06);
+        torsoGroup.add(chain);
+      }
+
+      // Accessory: Bolsa
+      if (config.accessories?.includes('bolsa')) {
+        const bag = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.22, 0.22), new THREE.MeshStandardMaterial({ color: '#f43f5e', roughness: 0.4 }));
+        bag.position.set(0.36 * sx, -0.22, 0);
+        bag.castShadow = true;
+        torsoGroup.add(bag);
+      }
+
+      group.add(torsoGroup);
+
+      // Head
+      const headGroup = new THREE.Group();
+      headGroup.position.y = 1.66;
+      const head = new THREE.Mesh(new THREE.SphereGeometry(0.29, 18, 16), skinMat);
+      head.castShadow = true;
+      headGroup.add(head);
+
+      // Eyes
+      const eyeMat = new THREE.MeshBasicMaterial({ color: 0x111827 });
+      const eyeWhiteMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
+      [-0.1, 0.1].forEach((ex) => {
+        const ew = new THREE.Mesh(new THREE.SphereGeometry(0.052, 8, 8), eyeWhiteMat);
+        ew.position.set(ex, 0.03, 0.255);
+        headGroup.add(ew);
+        const ep = new THREE.Mesh(new THREE.SphereGeometry(0.032, 8, 8), eyeMat);
+        ep.position.set(ex, 0.03, 0.278);
+        headGroup.add(ep);
+      });
+
+      // Smile
+      const smile = new THREE.Mesh(new THREE.TorusGeometry(0.07, 0.015, 6, 12, Math.PI), new THREE.MeshBasicMaterial({ color: 0x7c2d12 }));
+      smile.rotation.z = Math.PI;
+      smile.position.set(0, -0.07, 0.265);
+      headGroup.add(smile);
+
+      // Hair styles
+      const hs = config.hairStyle || 'curto';
+      if (hs === 'curto') {
+        const cap = new THREE.Mesh(new THREE.SphereGeometry(0.305, 16, 12, 0, Math.PI * 2, 0, Math.PI * 0.58), hairMat);
+        cap.rotation.x = -0.15;
+        headGroup.add(cap);
+      } else if (hs === 'longo') {
+        const cap = new THREE.Mesh(new THREE.SphereGeometry(0.31, 16, 12, 0, Math.PI * 2, 0, Math.PI * 0.62), hairMat);
+        headGroup.add(cap);
+        const back = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.32, 0.55, 12), hairMat);
+        back.position.set(0, -0.18, -0.08);
+        headGroup.add(back);
+      } else if (hs === 'cacheado') {
+        for (let i = 0; i < 10; i++) {
+          const ang = (i / 10) * Math.PI * 2;
+          const puff = new THREE.Mesh(new THREE.SphereGeometry(0.12, 10, 10), hairMat);
+          puff.position.set(Math.cos(ang) * 0.24, 0.16 + (i % 2) * 0.08, Math.sin(ang) * 0.22);
+          headGroup.add(puff);
+        }
+        const topPuff = new THREE.Mesh(new THREE.SphereGeometry(0.22, 12, 12), hairMat);
+        topPuff.position.y = 0.24;
+        headGroup.add(topPuff);
+      } else if (hs === 'afro') {
+        const afro = new THREE.Mesh(new THREE.SphereGeometry(0.42, 16, 16), hairMat);
+        afro.position.set(0, 0.14, -0.04);
+        headGroup.add(afro);
+      } else if (hs === 'moicano') {
+        for (let i = 0; i < 5; i++) {
+          const spike = new THREE.Mesh(new THREE.ConeGeometry(0.08, 0.26, 8), hairMat);
+          spike.position.set(0, 0.3 + i * 0.01, 0.14 - i * 0.09);
+          spike.rotation.x = -0.25 * (i - 1);
+          headGroup.add(spike);
+        }
+      } else if (hs === 'trancas') {
+        const cap = new THREE.Mesh(new THREE.SphereGeometry(0.305, 14, 12, 0, Math.PI * 2, 0, Math.PI * 0.55), hairMat);
+        headGroup.add(cap);
+        for (let i = -2; i <= 2; i++) {
+          const braid = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.035, 0.52, 8), hairMat);
+          braid.position.set(i * 0.11, -0.15, -0.22);
+          headGroup.add(braid);
+        }
+      }
+
+      // Accessories on Head
+      if (config.accessories?.includes('oculos')) {
+        const glassMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.1, metalness: 0.8 });
+        [-0.1, 0.1].forEach((gx) => {
+          const lens = new THREE.Mesh(new THREE.BoxGeometry(0.13, 0.08, 0.04), glassMat);
+          lens.position.set(gx, 0.03, 0.295);
+          headGroup.add(lens);
+        });
+        const bridge = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.02, 0.03), glassMat);
+        bridge.position.set(0, 0.04, 0.295);
+        headGroup.add(bridge);
+      }
+
+      if (config.accessories?.includes('chapeu_nordestino')) {
+        const hatMat = new THREE.MeshStandardMaterial({ color: '#a16207', roughness: 0.8 });
+        const brim = new THREE.Mesh(new THREE.CylinderGeometry(0.48, 0.5, 0.04, 16), hatMat);
+        brim.position.y = 0.24;
+        headGroup.add(brim);
+        const crown = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.26, 0.22, 14), hatMat);
+        crown.position.y = 0.35;
+        headGroup.add(crown);
+      }
+
+      if (config.accessories?.includes('bone')) {
+        const capMat = new THREE.MeshStandardMaterial({ color: '#ef4444', roughness: 0.6 });
+        const dome = new THREE.Mesh(new THREE.SphereGeometry(0.32, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.5), capMat);
+        dome.position.y = 0.06;
+        headGroup.add(dome);
+        const visor = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.04, 0.24), capMat);
+        visor.position.set(0, 0.09, 0.28);
+        headGroup.add(visor);
+      }
+
+      if (config.accessories?.includes('fone')) {
+        const hpMat = new THREE.MeshStandardMaterial({ color: '#38bdf8', metalness: 0.5, roughness: 0.3 });
+        const band = new THREE.Mesh(new THREE.TorusGeometry(0.33, 0.03, 8, 18, Math.PI), hpMat);
+        band.position.y = 0.05;
+        headGroup.add(band);
+        [-0.32, 0.32].forEach((hx) => {
+          const ear = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.09, 0.07, 12), hpMat);
+          ear.rotation.z = Math.PI / 2;
+          ear.position.set(hx, 0.02, 0);
+          headGroup.add(ear);
+        });
+      }
+
+      if (config.accessories?.includes('coroa') || hasRewardAura) {
+        const crownMat = new THREE.MeshStandardMaterial({
+          color: '#fbbf24',
+          emissive: hasRewardAura ? '#f59e0b' : '#000000',
+          emissiveIntensity: hasRewardAura ? 0.6 : 0,
+          metalness: 0.8,
+          roughness: 0.2
+        });
+        const crownBase = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.17, 0.14, 8), crownMat);
+        crownBase.position.y = 0.35;
+        headGroup.add(crownBase);
+      }
+
+      group.add(headGroup);
+
+      // Arms
+      const armGeo = new THREE.CylinderGeometry(0.085 * sx, 0.075 * sx, 0.58, 10);
+      const leftArmPivot = new THREE.Group();
+      leftArmPivot.position.set(-0.38 * sx, 1.32, 0);
+      const leftArm = new THREE.Mesh(armGeo, topMat);
+      leftArm.position.y = -0.26;
+      leftArm.castShadow = true;
+      const leftHand = new THREE.Mesh(new THREE.SphereGeometry(0.078, 10, 10), skinMat);
+      leftHand.position.y = -0.56;
+      leftArmPivot.add(leftArm, leftHand);
+      group.add(leftArmPivot);
+
+      const rightArmPivot = new THREE.Group();
+      rightArmPivot.position.set(0.38 * sx, 1.32, 0);
+      const rightArm = new THREE.Mesh(armGeo, topMat);
+      rightArm.position.y = -0.26;
+      rightArm.castShadow = true;
+      const rightHand = new THREE.Mesh(new THREE.SphereGeometry(0.078, 10, 10), skinMat);
+      rightHand.position.y = -0.56;
+      rightArmPivot.add(rightArm, rightHand);
+
+      // Drink prop in right hand (hidden by default)
+      const drinkGroup = new THREE.Group();
+      drinkGroup.position.set(0, -0.56, 0.12);
+      const cup = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.045, 0.16, 10), new THREE.MeshStandardMaterial({ color: '#38bdf8', transparent: true, opacity: 0.85 }));
+      const liquid = new THREE.Mesh(new THREE.CylinderGeometry(0.052, 0.04, 0.11, 10), new THREE.MeshStandardMaterial({ color: '#f97316', emissive: '#f97316', emissiveIntensity: 0.25 }));
+      liquid.position.y = -0.01;
+      const straw = new THREE.Mesh(new THREE.CylinderGeometry(0.01, 0.01, 0.14, 6), new THREE.MeshStandardMaterial({ color: '#ec4899' }));
+      straw.position.set(0.02, 0.09, 0);
+      straw.rotation.z = -0.25;
+      drinkGroup.add(cup, liquid, straw);
+      drinkGroup.visible = false;
+      rightArmPivot.add(drinkGroup);
+      group.add(rightArmPivot);
+
+      // Legs
+      const legGeo = new THREE.CylinderGeometry(0.11 * sx, 0.095 * sx, 0.62, 10);
+      const leftLegPivot = new THREE.Group();
+      leftLegPivot.position.set(-0.15 * sx, 0.68, 0);
+      const leftLeg = new THREE.Mesh(legGeo, bottomMat);
+      leftLeg.position.y = -0.31;
+      leftLeg.castShadow = true;
+      const leftShoe = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.11, 0.28), shoeMat);
+      leftShoe.position.set(0, -0.62, 0.05);
+      leftShoe.castShadow = true;
+      leftLegPivot.add(leftLeg, leftShoe);
+      group.add(leftLegPivot);
+
+      const rightLegPivot = new THREE.Group();
+      rightLegPivot.position.set(0.15 * sx, 0.68, 0);
+      const rightLeg = new THREE.Mesh(legGeo, bottomMat);
+      rightLeg.position.y = -0.31;
+      rightLeg.castShadow = true;
+      const rightShoe = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.11, 0.28), shoeMat);
+      rightShoe.position.set(0, -0.62, 0.05);
+      rightShoe.castShadow = true;
+      rightLegPivot.add(rightLeg, rightShoe);
+      group.add(rightLegPivot);
+
+      // Reward Golden Aura Ring on ground
+      let auraMesh = null;
+      if (hasRewardAura) {
+        auraMesh = new THREE.Mesh(
+          new THREE.RingGeometry(0.5, 0.72, 24),
+          new THREE.MeshBasicMaterial({ color: '#fbbf24', side: THREE.DoubleSide, transparent: true, opacity: 0.75 })
+        );
+        auraMesh.rotation.x = -Math.PI / 2;
+        auraMesh.position.y = 0.03;
+        group.add(auraMesh);
+      }
+
+      group.userData.pivots = {
+        torso: torsoGroup,
+        head: headGroup,
+        leftArm: leftArmPivot,
+        rightArm: rightArmPivot,
+        leftLeg: leftLegPivot,
+        rightLeg: rightLegPivot,
+        drink: drinkGroup,
+        aura: auraMesh
+      };
+      return group;
+    }
+
+    function animateAvatar(mesh, state, dt, time) {
+      const p = mesh.userData.pivots;
+      if (!p) return;
+      p.drink.visible = Boolean(state.hasDrink);
+      if (p.aura) {
+        p.aura.rotation.z += dt * 1.5;
+        p.aura.scale.setScalar(1 + Math.sin(time * 4) * 0.08);
+      }
+
+      // Reset base offsets smoothly
+      let targetTorsoY = 1.05;
+      let targetLA = 0, targetRA = 0, targetLL = 0, targetRL = 0;
+      let targetLAZ = 0.08, targetRAZ = -0.08;
+      let headRotY = 0, headRotX = 0;
+
+      if (state.emote === 'sit') {
+        targetTorsoY = 0.78;
+        p.head.position.y = 1.39;
+        p.leftArm.position.y = 1.05;
+        p.rightArm.position.y = 1.05;
+        p.leftLeg.position.y = 0.45;
+        p.rightLeg.position.y = 0.45;
+        targetLL = -Math.PI / 2.2;
+        targetRL = -Math.PI / 2.2;
+        targetLA = -0.4;
+        targetRA = -0.4;
+      } else {
+        p.head.position.y = 1.66;
+        p.leftArm.position.y = 1.32;
+        p.rightArm.position.y = 1.32;
+        p.leftLeg.position.y = 0.68;
+        p.rightLeg.position.y = 0.68;
+
+        if (state.emote === 'dance') {
+          const beat = time * 8;
+          targetTorsoY = 1.05 + Math.abs(Math.sin(beat)) * 0.12;
+          targetLA = -Math.PI * 0.6 + Math.sin(beat) * 0.5;
+          targetRA = -Math.PI * 0.6 - Math.sin(beat) * 0.5;
+          targetLAZ = 0.45;
+          targetRAZ = -0.45;
+          targetLL = Math.sin(beat) * 0.45;
+          targetRL = -Math.sin(beat) * 0.45;
+          headRotY = Math.sin(beat * 0.5) * 0.25;
+        } else if (state.emote === 'wave') {
+          targetRA = -Math.PI * 0.82;
+          targetRAZ = -0.45 + Math.sin(time * 10) * 0.35;
+          headRotY = 0.15;
+        } else if (state.emote === 'toast') {
+          targetRA = -Math.PI * 0.55;
+          targetRAZ = -0.25;
+          p.drink.visible = true;
+        } else if (state.emote === 'laugh') {
+          targetTorsoY = 1.05 + Math.abs(Math.sin(time * 14)) * 0.06;
+          headRotX = -0.25 + Math.sin(time * 14) * 0.12;
+          targetLA = -0.6;
+          targetRA = -0.6;
+        } else if (state.emote === 'pose') {
+          targetLA = -Math.PI * 0.4;
+          targetLAZ = 0.6;
+          targetRA = -Math.PI * 0.75;
+          targetRAZ = -0.5;
+          headRotY = -0.22;
+        } else if (state.isMoving) {
+          const walk = time * 10;
+          targetLL = Math.sin(walk) * 0.65;
+          targetRL = -Math.sin(walk) * 0.65;
+          targetLA = -Math.sin(walk) * 0.55;
+          targetRA = state.hasDrink ? -0.75 : Math.sin(walk) * 0.55;
+          targetTorsoY = 1.05 + Math.abs(Math.sin(walk)) * 0.04;
+        } else {
+          // Idle breathing
+          targetTorsoY = 1.05 + Math.sin(time * 2.5) * 0.015;
+          if (state.hasDrink) targetRA = -0.75;
+        }
+      }
+
+      const lerpFactor = Math.min(1, dt * 12);
+      p.torso.position.y += (targetTorsoY - p.torso.position.y) * lerpFactor;
+      p.leftArm.rotation.x += (targetLA - p.leftArm.rotation.x) * lerpFactor;
+      p.rightArm.rotation.x += (targetRA - p.rightArm.rotation.x) * lerpFactor;
+      p.leftArm.rotation.z += (targetLAZ - p.leftArm.rotation.z) * lerpFactor;
+      p.rightArm.rotation.z += (targetRAZ - p.rightArm.rotation.z) * lerpFactor;
+      p.leftLeg.rotation.x += (targetLL - p.leftLeg.rotation.x) * lerpFactor;
+      p.rightLeg.rotation.x += (targetRL - p.rightLeg.rotation.x) * lerpFactor;
+      p.head.rotation.y += (headRotY - p.head.rotation.y) * lerpFactor;
+      p.head.rotation.x += (headRotX - p.head.rotation.x) * lerpFactor;
+    }
+
+    // =========================================================================
+    // 3D STREET SCENE BUILDER (MOSSORÓ OPEN WORLD)
+    // =========================================================================
+    function buildStreetScene(scene) {
+      const worldGroup = new THREE.Group();
+      const colliders = [];
+      const doors = [];
+      const lamps = [];
+
+      // Ground
+      const ground = new THREE.Mesh(
+        new THREE.PlaneGeometry(110, 110),
+        new THREE.MeshStandardMaterial({ color: 0x3b7a57, roughness: 0.9 })
+      );
+      ground.rotation.x = -Math.PI / 2;
+      ground.receiveShadow = true;
+      worldGroup.add(ground);
+
+      // Paved main avenue (E-W & N-S)
+      const roadMat = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.85 });
+      const roadEW = new THREE.Mesh(new THREE.BoxGeometry(96, 0.04, 12), roadMat);
+      roadEW.position.set(0, 0.02, 0);
+      roadEW.receiveShadow = true;
+      worldGroup.add(roadEW);
+
+      const roadNS = new THREE.Mesh(new THREE.BoxGeometry(12, 0.04, 96), roadMat);
+      roadNS.position.set(0, 0.02, 0);
+      roadNS.receiveShadow = true;
+      worldGroup.add(roadNS);
+
+      // Sidewalks
+      const sidewalkMat = new THREE.MeshStandardMaterial({ color: 0xcbd5e1, roughness: 0.8 });
+      [
+        [-22, -16, 28, 18], [22, -16, 28, 18],
+        [-22, 16, 28, 18], [22, 16, 28, 18],
+        [0, -25, 18, 14]
+      ].forEach(([x, z, w, d]) => {
+        const sw = new THREE.Mesh(new THREE.BoxGeometry(w, 0.08, d), sidewalkMat);
+        sw.position.set(x, 0.04, z);
+        sw.receiveShadow = true;
+        worldGroup.add(sw);
+      });
+
+      // Crosswalks & road dashes
+      const stripeMat = new THREE.MeshBasicMaterial({ color: 0xf8fafc });
+      for (let i = -40; i <= 40; i += 6) {
+        if (Math.abs(i) < 8) continue;
+        const dash1 = new THREE.Mesh(new THREE.PlaneGeometry(2.6, 0.35), stripeMat);
+        dash1.rotation.x = -Math.PI / 2;
+        dash1.position.set(i, 0.05, 0);
+        worldGroup.add(dash1);
+        const dash2 = new THREE.Mesh(new THREE.PlaneGeometry(0.35, 2.6), stripeMat);
+        dash2.rotation.x = -Math.PI / 2;
+        dash2.position.set(0, 0.05, i);
+        worldGroup.add(dash2);
+      }
+
+      // Central Plaza (Praça do Pax)
+      const plaza = new THREE.Mesh(
+        new THREE.CylinderGeometry(7.2, 7.5, 0.14, 24),
+        new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.75 })
+      );
+      plaza.position.set(0, 0.07, 0);
+      plaza.receiveShadow = true;
+      worldGroup.add(plaza);
+
+      // Fountain in Praça do Pax
+      const fountainBase = new THREE.Mesh(
+        new THREE.CylinderGeometry(2.4, 2.7, 0.55, 20),
+        new THREE.MeshStandardMaterial({ color: 0x94a3b8, roughness: 0.5 })
+      );
+      fountainBase.position.set(0, 0.35, 0);
+      fountainBase.castShadow = true;
+      worldGroup.add(fountainBase);
+      const water = new THREE.Mesh(
+        new THREE.CylinderGeometry(2.15, 2.15, 0.58, 20),
+        new THREE.MeshStandardMaterial({ color: 0x38bdf8, roughness: 0.15, metalness: 0.2 })
+      );
+      water.position.set(0, 0.37, 0);
+      worldGroup.add(water);
+      const spire = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.35, 0.55, 1.8, 12),
+        new THREE.MeshStandardMaterial({ color: 0xf8fafc })
+      );
+      spire.position.set(0, 1.1, 0);
+      spire.castShadow = true;
+      worldGroup.add(spire);
+      colliders.push({ x: 0, z: 0, r: 2.8 });
+
+      // Catedral de Santa Luzia (Landmark on South Plaza)
+      const catedral = new THREE.Group();
+      catedral.position.set(0, 0, 32);
+      const catBody = new THREE.Mesh(new THREE.BoxGeometry(12, 7, 8), new THREE.MeshStandardMaterial({ color: 0xfef3c7, roughness: 0.7 }));
+      catBody.position.y = 3.5;
+      catBody.castShadow = true;
+      catedral.add(catBody);
+      [-4.2, 4.2].forEach((tx) => {
+        const tower = new THREE.Mesh(new THREE.BoxGeometry(2.4, 12, 2.4), new THREE.MeshStandardMaterial({ color: 0xfde68a }));
+        tower.position.set(tx, 6, -3);
+        tower.castShadow = true;
+        catedral.add(tower);
+        const cone = new THREE.Mesh(new THREE.ConeGeometry(1.7, 3, 4), new THREE.MeshStandardMaterial({ color: 0xd97706 }));
+        cone.rotation.y = Math.PI / 4;
+        cone.position.set(tx, 13.5, -3);
+        catedral.add(cone);
+      });
+      const catSign = new THREE.Mesh(
+        new THREE.PlaneGeometry(7, 1.4),
+        new THREE.MeshBasicMaterial({ map: createSignTexture('Catedral de Santa Luzia', '#78350f', '#fef3c7', '#fbbf24') })
+      );
+      catSign.position.set(0, 5.8, -4.05);
+      catSign.rotation.y = Math.PI;
+      catedral.add(catSign);
+      worldGroup.add(catedral);
+      colliders.push({ x: 0, z: 32, hw: 6.5, hd: 4.5 });
+
+      // Build 5 Interactive Venues
+      VENUES.forEach((v) => {
+        const bGroup = new THREE.Group();
+        bGroup.position.set(v.pos.x, 0, v.pos.z);
+        const facingSouth = v.pos.z < 0; // faces +Z toward center road
+        const rotY = facingSouth ? 0 : Math.PI;
+        bGroup.rotation.y = rotY;
+
+        let bWidth = 14, bHeight = 6.5, bDepth = 10;
+        let wallColor = 0xf8fafc;
+        if (v.id === 'estacao') { wallColor = 0xfed7aa; bWidth = 16; bHeight = 6.5; }
+        if (v.id === 'bar') { wallColor = 0x78350f; bWidth = 14; bHeight = 5.5; }
+        if (v.id === 'partage') { wallColor = 0xbae6fd; bWidth = 17; bHeight = 8.5; }
+        if (v.id === 'balada') { wallColor = 0x1e1b4b; bWidth = 14; bHeight = 7.2; }
+        if (v.id === 'cafe') { wallColor = 0xd1fae5; bWidth = 11; bHeight = 5.2; bDepth = 8.5; }
+
+        const building = new THREE.Mesh(
+          new THREE.BoxGeometry(bWidth, bHeight, bDepth),
+          new THREE.MeshStandardMaterial({ color: wallColor, roughness: v.id === 'partage' ? 0.25 : 0.7, metalness: v.id === 'partage' ? 0.3 : 0 })
+        );
+        building.position.y = bHeight / 2;
+        building.castShadow = true;
+        building.receiveShadow = true;
+        bGroup.add(building);
+
+        // Roof / Trim
+        const trim = new THREE.Mesh(
+          new THREE.BoxGeometry(bWidth + 0.6, 0.5, bDepth + 0.6),
+          new THREE.MeshStandardMaterial({ color: v.color, emissive: v.color, emissiveIntensity: 0.25 })
+        );
+        trim.position.y = bHeight + 0.25;
+        bGroup.add(trim);
+
+        // Venue-specific exterior flair
+        if (v.id === 'bar') {
+          // String lights
+          for (let lx = -5; lx <= 5; lx += 2) {
+            const bulb = new THREE.Mesh(
+              new THREE.SphereGeometry(0.18, 8, 8),
+              new THREE.MeshBasicMaterial({ color: lx % 4 === 0 ? 0xfef08a : 0xf97316 })
+            );
+            bulb.position.set(lx, 4.3, bDepth / 2 + 0.8);
+            bGroup.add(bulb);
+          }
+        } else if (v.id === 'balada') {
+          // Neon strips
+          [-5, 5].forEach((nx) => {
+            const strip = new THREE.Mesh(
+              new THREE.BoxGeometry(0.25, bHeight - 1, 0.25),
+              new THREE.MeshBasicMaterial({ color: 0xec4899 })
+            );
+            strip.position.set(nx, bHeight / 2, bDepth / 2 + 0.15);
+            bGroup.add(strip);
+          });
+        }
+
+        // Signboard
+        const sign = new THREE.Mesh(
+          new THREE.PlaneGeometry(bWidth - 2.5, 1.5),
+          new THREE.MeshBasicMaterial({ map: createSignTexture(v.shortName, '#0f172a', '#ffffff', v.color) })
+        );
+        sign.position.set(0, bHeight - 1.2, bDepth / 2 + 0.12);
+        bGroup.add(sign);
+
+        // 3D Door Frame & Glowing Portal
+        const doorZ = bDepth / 2 + 0.15;
+        const doorFrame = new THREE.Mesh(
+          new THREE.BoxGeometry(2.8, 3.2, 0.35),
+          new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.4 })
+        );
+        doorFrame.position.set(0, 1.6, doorZ);
+        bGroup.add(doorFrame);
+
+        const portalGlass = new THREE.Mesh(
+          new THREE.PlaneGeometry(2.2, 2.8),
+          new THREE.MeshBasicMaterial({ color: v.color, transparent: true, opacity: 0.78 })
+        );
+        portalGlass.position.set(0, 1.5, doorZ + 0.2);
+        bGroup.add(portalGlass);
+
+        // Glowing floor portal ring in front of door
+        const floorPortal = new THREE.Mesh(
+          new THREE.RingGeometry(1.1, 1.55, 24),
+          new THREE.MeshBasicMaterial({ color: v.color, side: THREE.DoubleSide, transparent: true, opacity: 0.85 })
+        );
+        floorPortal.rotation.x = -Math.PI / 2;
+        floorPortal.position.set(0, 0.09, bDepth / 2 + 1.6);
+        bGroup.add(floorPortal);
+
+        worldGroup.add(bGroup);
+        colliders.push({ x: v.pos.x, z: v.pos.z, hw: bWidth / 2 + 0.4, hd: bDepth / 2 + 0.4 });
+        doors.push({ venue: v, x: v.doorPos.x, z: v.doorPos.z, portalMesh: floorPortal });
+      });
+
+      // Trees around Praça & Streets
+      const treePositions = [
+        [-10, -10], [10, -10], [-10, 10], [10, 10],
+        [-36, -8], [-36, 8], [36, -8], [36, 8],
+        [-12, -26], [12, -26], [-12, 26], [12, 26]
+      ];
+      const trunkMat = new THREE.MeshStandardMaterial({ color: 0x78350f, roughness: 0.9 });
+      const leafMat = new THREE.MeshStandardMaterial({ color: 0x22c55e, roughness: 0.8 });
+      treePositions.forEach(([tx, tz]) => {
+        const tree = new THREE.Group();
+        tree.position.set(tx, 0, tz);
+        const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.38, 2.2, 8), trunkMat);
+        trunk.position.y = 1.1;
+        trunk.castShadow = true;
+        const crown = new THREE.Mesh(new THREE.DodecahedronGeometry(1.5, 1), leafMat);
+        crown.position.y = 2.9;
+        crown.castShadow = true;
+        tree.add(trunk, crown);
+        worldGroup.add(tree);
+        colliders.push({ x: tx, z: tz, r: 0.65 });
+      });
+
+      // Street Lamps
+      const lampPositions = [
+        [-8, -7], [8, -7], [-8, 7], [8, 7],
+        [-22, -7], [22, -7], [-22, 7], [22, 7]
+      ];
+      const poleMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, metalness: 0.6 });
+      lampPositions.forEach(([lx, lz]) => {
+        const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.14, 4.2, 8), poleMat);
+        pole.position.set(lx, 2.1, lz);
+        pole.castShadow = true;
+        worldGroup.add(pole);
+        const bulb = new THREE.Mesh(
+          new THREE.SphereGeometry(0.26, 10, 10),
+          new THREE.MeshBasicMaterial({ color: 0xfef08a })
+        );
+        bulb.position.set(lx, 4.3, lz);
+        worldGroup.add(bulb);
+        const pt = new THREE.PointLight(0xfde047, 0, 14);
+        pt.position.set(lx, 4.1, lz);
+        worldGroup.add(pt);
+        lamps.push(pt);
+      });
+
+      // Decorative Stylized Cars parked along the avenue
+      const carConfigs = [
+        { x: -32, z: 3.5, color: 0xef4444, rot: 0 },
+        { x: 32, z: -3.5, color: 0x3b82f6, rot: Math.PI },
+        { x: -3.5, z: 18, color: 0xeab308, rot: Math.PI / 2 }
+      ];
+      carConfigs.forEach((c) => {
+        const car = new THREE.Group();
+        car.position.set(c.x, 0, c.z);
+        car.rotation.y = c.rot;
+        const body = new THREE.Mesh(new THREE.BoxGeometry(3.4, 0.9, 1.7), new THREE.MeshStandardMaterial({ color: c.color, roughness: 0.3 }));
+        body.position.y = 0.65;
+        body.castShadow = true;
+        const cabin = new THREE.Mesh(new THREE.BoxGeometry(1.8, 0.7, 1.45), new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.2 }));
+        cabin.position.set(-0.2, 1.35, 0);
+        car.add(body, cabin);
+        [[-1, -0.85], [1, -0.85], [-1, 0.85], [1, 0.85]].forEach(([wx, wz]) => {
+          const wheel = new THREE.Mesh(new THREE.CylinderGeometry(0.35, 0.35, 0.25, 12), new THREE.MeshBasicMaterial({ color: 0x0f172a }));
+          wheel.rotation.x = Math.PI / 2;
+          wheel.position.set(wx, 0.35, wz);
+          car.add(wheel);
+        });
+        worldGroup.add(car);
+        colliders.push({ x: c.x, z: c.z, r: 1.9 });
+      });
+
+      scene.add(worldGroup);
+      return { root: worldGroup, colliders, doors, lamps };
+    }
+
+    // =========================================================================
+    // 3D INTERIOR SCENES BUILDER (5 UNIQUE CLOSED ENVIRONMENTS)
+    // =========================================================================
+    function buildInteriorScene(venueId, scene) {
+      const root = new THREE.Group();
+      const colliders = [];
+      const seats = [];
+      const ledTiles = [];
+      const discoLights = [];
+
+      const W = 28, D = 26, H = 7;
+
+      // Venue Theme Colors
+      const themes = {
+        estacao: { floor: 0x451a03, wall: 0x7c2d12, accent: 0xf97316 },
+        bar: { floor: 0x291709, wall: 0x451a03, accent: 0xeab308 },
+        partage: { floor: 0xf1f5f9, wall: 0xe2e8f0, accent: 0x06b6d4 },
+        balada: { floor: 0x09090b, wall: 0x18181b, accent: 0xec4899 },
+        cafe: { floor: 0x3f2e21, wall: 0xd1fae5, accent: 0x10b981 }
+      };
+      const t = themes[venueId] || themes.estacao;
+
+      // Floor
+      const floor = new THREE.Mesh(
+        new THREE.PlaneGeometry(W, D),
+        new THREE.MeshStandardMaterial({ color: t.floor, roughness: venueId === 'partage' ? 0.25 : 0.7 })
+      );
+      floor.rotation.x = -Math.PI / 2;
+      floor.receiveShadow = true;
+      root.add(floor);
+
+      // Walls (Back, Left, Right, Front with exit opening)
+      const wallMat = new THREE.MeshStandardMaterial({ color: t.wall, roughness: 0.75 });
+      const backWall = new THREE.Mesh(new THREE.BoxGeometry(W, H, 0.5), wallMat);
+      backWall.position.set(0, H / 2, -D / 2);
+      root.add(backWall);
+
+      const leftWall = new THREE.Mesh(new THREE.BoxGeometry(0.5, H, D), wallMat);
+      leftWall.position.set(-W / 2, H / 2, 0);
+      root.add(leftWall);
+
+      const rightWall = new THREE.Mesh(new THREE.BoxGeometry(0.5, H, D), wallMat);
+      rightWall.position.set(W / 2, H / 2, 0);
+      root.add(rightWall);
+
+      // Exit Door on South Wall (z = +D/2 - 0.3)
+      const exitDoorPos = { x: 0, z: D / 2 - 0.8 };
+      const exitFrame = new THREE.Mesh(
+        new THREE.BoxGeometry(3.2, 3.4, 0.4),
+        new THREE.MeshStandardMaterial({ color: 0x0f172a })
+      );
+      exitFrame.position.set(0, 1.7, D / 2 - 0.2);
+      root.add(exitFrame);
+
+      const exitGlow = new THREE.Mesh(
+        new THREE.PlaneGeometry(2.5, 3.0),
+        new THREE.MeshBasicMaterial({ color: 0x22d3ee, transparent: true, opacity: 0.8, side: THREE.DoubleSide })
+      );
+      exitGlow.position.set(0, 1.6, D / 2 - 0.45);
+      root.add(exitGlow);
+
+      const exitSign = new THREE.Mesh(
+        new THREE.PlaneGeometry(4.2, 0.9),
+        new THREE.MeshBasicMaterial({ map: createSignTexture('SAÍDA PARA A RUA', '#064e3b', '#6ee7b7', '#10b981'), side: THREE.DoubleSide })
+      );
+      exitSign.position.set(0, 3.9, D / 2 - 0.45);
+      root.add(exitSign);
+
+      const exitRing = new THREE.Mesh(
+        new THREE.RingGeometry(1.1, 1.55, 24),
+        new THREE.MeshBasicMaterial({ color: 0x22d3ee, side: THREE.DoubleSide })
+      );
+      exitRing.rotation.x = -Math.PI / 2;
+      exitRing.position.set(0, 0.04, D / 2 - 1.5);
+      root.add(exitRing);
+
+      // Helper to add a 3D Table + Chairs
+      const addTableSet = (tx, tz, chairColor = 0xf97316) => {
+        const tableTop = new THREE.Mesh(new THREE.CylinderGeometry(1.0, 1.0, 0.12, 16), new THREE.MeshStandardMaterial({ color: 0x78350f }));
+        tableTop.position.set(tx, 0.9, tz);
+        tableTop.castShadow = true;
+        const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.18, 0.9, 10), new THREE.MeshStandardMaterial({ color: 0x1e293b }));
+        leg.position.set(tx, 0.45, tz);
+        root.add(tableTop, leg);
+        colliders.push({ x: tx, z: tz, r: 1.05 });
+
+        [[-1.35, 0], [1.35, 0]].forEach(([ox, oz]) => {
+          const cx = tx + ox, cz = tz + oz;
+          const seat = new THREE.Mesh(new THREE.BoxGeometry(0.65, 0.1, 0.65), new THREE.MeshStandardMaterial({ color: chairColor }));
+          seat.position.set(cx, 0.52, cz);
+          const cLeg = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.08, 0.5, 8), new THREE.MeshStandardMaterial({ color: 0x1e293b }));
+          cLeg.position.set(cx, 0.25, cz);
+          root.add(seat, cLeg);
+          seats.push({ x: cx, z: cz, rotY: ox < 0 ? Math.PI / 2 : -Math.PI / 2 });
+        });
+      };
+
+      // Venue-specific furniture
+      if (venueId === 'estacao') {
+        // Big Stage
+        const stage = new THREE.Mesh(new THREE.BoxGeometry(16, 0.9, 6.5), new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.4 }));
+        stage.position.set(0, 0.45, -8.5);
+        stage.receiveShadow = true;
+        root.add(stage);
+
+        // Speakers
+        [-7, 7].forEach((sx) => {
+          const spk = new THREE.Mesh(new THREE.BoxGeometry(1.5, 2.8, 1.3), new THREE.MeshStandardMaterial({ color: 0x09090b }));
+          spk.position.set(sx, 2.3, -9.5);
+          root.add(spk);
+          const woofer = new THREE.Mesh(new THREE.CylinderGeometry(0.5, 0.5, 0.1, 16), new THREE.MeshBasicMaterial({ color: 0xf97316 }));
+          woofer.rotation.x = Math.PI / 2;
+          woofer.position.set(sx, 2.0, -8.8);
+          root.add(woofer);
+        });
+
+        // Typical Stalls (Barraquinhas)
+        [-10, 10].forEach((bx) => {
+          const stall = new THREE.Mesh(new THREE.BoxGeometry(3.2, 2.4, 2.2), new THREE.MeshStandardMaterial({ color: 0xfbbf24 }));
+          stall.position.set(bx, 1.2, 2);
+          root.add(stall);
+          colliders.push({ x: bx, z: 2, hw: 1.7, hd: 1.2 });
+        });
+
+        const stageSpot = new THREE.PointLight(0xf97316, 1.6, 22);
+        stageSpot.position.set(0, 5.5, -7);
+        root.add(stageSpot);
+        discoLights.push(stageSpot);
+      } else if (venueId === 'bar') {
+        // Bar Counter
+        const counter = new THREE.Mesh(new THREE.BoxGeometry(10, 1.25, 1.6), new THREE.MeshStandardMaterial({ color: 0x78350f, roughness: 0.5 }));
+        counter.position.set(0, 0.625, -8.5);
+        root.add(counter);
+        colliders.push({ x: 0, z: -8.5, hw: 5.2, hd: 1.0 });
+
+        // Bar Stools
+        for (let sx = -3.6; sx <= 3.6; sx += 1.8) {
+          const stool = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.32, 0.68, 12), new THREE.MeshStandardMaterial({ color: 0xeab308 }));
+          stool.position.set(sx, 0.34, -6.9);
+          root.add(stool);
+          seats.push({ x: sx, z: -6.9, rotY: Math.PI });
+        }
+
+        // Tables
+        addTableSet(-6.5, -1, 0xd97706);
+        addTableSet(6.5, -1, 0xd97706);
+        addTableSet(-6.5, 5, 0xd97706);
+        addTableSet(6.5, 5, 0xd97706);
+
+        // Acoustic corner
+        const miniStage = new THREE.Mesh(new THREE.CylinderGeometry(2.5, 2.5, 0.3, 18), new THREE.MeshStandardMaterial({ color: 0x92400e }));
+        miniStage.position.set(9.5, 0.15, -8.5);
+        root.add(miniStage);
+      } else if (venueId === 'partage') {
+        // Storefronts along left & right walls
+        [-11.5, 11.5].forEach((sx, idx) => {
+          const vitrine = new THREE.Mesh(
+            new THREE.BoxGeometry(3.2, 4.2, 12),
+            new THREE.MeshStandardMaterial({ color: idx === 0 ? 0x38bdf8 : 0xec4899, transparent: true, opacity: 0.35, roughness: 0.1 })
+          );
+          vitrine.position.set(sx, 2.1, -2);
+          root.add(vitrine);
+          colliders.push({ x: sx, z: -2, hw: 1.8, hd: 6.2 });
+        });
+
+        // Central Lounge Sofas
+        [-3, 3].forEach((lz) => {
+          const sofa = new THREE.Mesh(new THREE.BoxGeometry(4.2, 0.85, 1.4), new THREE.MeshStandardMaterial({ color: 0x06b6d4 }));
+          sofa.position.set(0, 0.42, lz);
+          root.add(sofa);
+          colliders.push({ x: 0, z: lz, hw: 2.2, hd: 0.8 });
+          seats.push({ x: -1, z: lz + 1.1, rotY: Math.PI });
+          seats.push({ x: 1, z: lz + 1.1, rotY: Math.PI });
+        });
+
+        // Fitting room sign
+        const shopSign = new THREE.Mesh(
+          new THREE.PlaneGeometry(6, 1.2),
+          new THREE.MeshBasicMaterial({ map: createSignTexture('PROVADOR & VITRINE', '#0e7490', '#ffffff', '#22d3ee') })
+        );
+        shopSign.position.set(0, 4.2, -12.2);
+        root.add(shopSign);
+      } else if (venueId === 'balada') {
+        // LED Dance Floor
+        const colors = [0xec4899, 0x8b5cf6, 0x06b6d4, 0x22c55e, 0xeab308];
+        for (let gx = -6; gx <= 6; gx += 2) {
+          for (let gz = -4; gz <= 4; gz += 2) {
+            const tile = new THREE.Mesh(
+              new THREE.PlaneGeometry(1.85, 1.85),
+              new THREE.MeshBasicMaterial({ color: colors[Math.abs(gx + gz) % colors.length] })
+            );
+            tile.rotation.x = -Math.PI / 2;
+            tile.position.set(gx, 0.03, gz);
+            root.add(tile);
+            ledTiles.push(tile);
+          }
+        }
+        // DJ Booth
+        const dj = new THREE.Mesh(new THREE.BoxGeometry(5.5, 1.4, 1.8), new THREE.MeshStandardMaterial({ color: 0x1e1b4b, emissive: 0xec4899, emissiveIntensity: 0.35 }));
+        dj.position.set(0, 0.7, -9.2);
+        root.add(dj);
+        colliders.push({ x: 0, z: -9.2, hw: 2.9, hd: 1.0 });
+
+        // Disco Lights
+        [0xec4899, 0x06b6d4, 0xa855f7].forEach((c, i) => {
+          const pl = new THREE.PointLight(c, 1.5, 22);
+          pl.position.set((i - 1) * 6, 5.5, -2);
+          root.add(pl);
+          discoLights.push(pl);
+        });
+      } else if (venueId === 'cafe') {
+        // Bookshelves
+        [-7, 7].forEach((bx) => {
+          const shelf = new THREE.Mesh(new THREE.BoxGeometry(4.5, 3.8, 0.9), new THREE.MeshStandardMaterial({ color: 0x78350f }));
+          shelf.position.set(bx, 1.9, -11.8);
+          root.add(shelf);
+          colliders.push({ x: bx, z: -11.8, hw: 2.4, hd: 0.6 });
+        });
+        // Couple tables
+        addTableSet(-5, -2, 0x10b981);
+        addTableSet(5, -2, 0x10b981);
+        addTableSet(0, 3.5, 0x10b981);
+      }
+
+      scene.add(root);
+      return { root, colliders, exitDoorPos, seats, ledTiles, discoLights, bounds: { hw: W / 2 - 1, hd: D / 2 - 1 } };
+    }
+
+    // =========================================================================
+    // 3D PARTICLE SYSTEM
+    // =========================================================================
+    class ParticleManager {
+      constructor(scene) {
+        this.scene = scene;
+        this.particles = [];
+      }
+      spawnBurst(pos, type = 'confetti', count = 24) {
+        const colors = type === 'heart'
+          ? [0xec4899, 0xf43f5e, 0xfb7185]
+          : type === 'neon'
+          ? [0x22d3ee, 0xec4899, 0xa855f7, 0xfacc15]
+          : [0xf97316, 0xec4899, 0x22c55e, 0x38bdf8, 0xfacc15];
+
+        for (let i = 0; i < count; i++) {
+          const geo = type === 'heart'
+            ? new THREE.SphereGeometry(0.11, 8, 8)
+            : new THREE.BoxGeometry(0.14, 0.14, 0.04);
+          const mat = new THREE.MeshBasicMaterial({
+            color: colors[i % colors.length],
+            transparent: true,
+            opacity: 1
+          });
+          const mesh = new THREE.Mesh(geo, mat);
+          mesh.position.set(
+            pos.x + (Math.random() - 0.5) * 1.4,
+            pos.y + 1.4 + Math.random() * 0.8,
+            pos.z + (Math.random() - 0.5) * 1.4
+          );
+          this.scene.add(mesh);
+          this.particles.push({
+            mesh,
+            vx: (Math.random() - 0.5) * 3.5,
+            vy: type === 'heart' ? 1.8 + Math.random() * 1.6 : 2.5 + Math.random() * 3.5,
+            vz: (Math.random() - 0.5) * 3.5,
+            life: 1.6 + Math.random() * 0.9,
+            maxLife: 2.2,
+            gravity: type === 'heart' ? -0.4 : 4.2
+          });
+        }
+      }
+      update(dt) {
+        for (let i = this.particles.length - 1; i >= 0; i--) {
+          const p = this.particles[i];
+          p.life -= dt;
+          if (p.life <= 0) {
+            this.scene.remove(p.mesh);
+            p.mesh.geometry.dispose();
+            p.mesh.material.dispose();
+            this.particles.splice(i, 1);
+            continue;
+          }
+          p.vy -= p.gravity * dt;
+          p.mesh.position.x += p.vx * dt;
+          p.mesh.position.y += p.vy * dt;
+          p.mesh.position.z += p.vz * dt;
+          p.mesh.rotation.x += dt * 4;
+          p.mesh.rotation.y += dt * 5;
+          p.mesh.material.opacity = Math.max(0, p.life / p.maxLife);
+        }
+      }
+      clear() {
+        this.particles.forEach((p) => {
+          this.scene.remove(p.mesh);
+          p.mesh.geometry.dispose();
+          p.mesh.material.dispose();
+        });
+        this.particles = [];
+      }
+    }
+
+    // =========================================================================
+    // AVATAR STUDIO 3D PREVIEW COMPONENT (SCREEN 1)
+    // =========================================================================
+    function AvatarStudioPreview({ avatarConfig, flag }) {
+      const mountRef = useRef(null);
+      const avatarRef = useRef(null);
+      const rotYRef = useRef(0.35);
+      const zoomRef = useRef(3.6);
+      const draggingRef = useRef(false);
+      const lastXRef = useRef(0);
+
+      useEffect(() => {
+        const container = mountRef.current;
+        if (!container) return;
+        const w = container.clientWidth || 500;
+        const h = container.clientHeight || 500;
+
+        const scene = new THREE.Scene();
+        const camera = new THREE.PerspectiveCamera(42, w / h, 0.1, 50);
+        camera.position.set(0, 1.45, zoomRef.current);
+
+        const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+        renderer.setSize(w, h);
+        renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+        renderer.shadowMap.enabled = true;
+        container.innerHTML = '';
+        container.appendChild(renderer.domElement);
+
+        const hemi = new THREE.HemisphereLight(0xffffff, 0x334155, 1.0);
+        scene.add(hemi);
+        const dir = new THREE.DirectionalLight(0xfffbeb, 1.15);
+        dir.position.set(3, 5, 4);
+        dir.castShadow = true;
+        scene.add(dir);
+
+        // Pedestal
+        const ped = new THREE.Mesh(
+          new THREE.CylinderGeometry(1.1, 1.25, 0.18, 32),
+          new THREE.MeshStandardMaterial({ color: 0x1e293b, metalness: 0.4, roughness: 0.3 })
+        );
+        ped.position.y = -0.09;
+        ped.receiveShadow = true;
+        scene.add(ped);
+
+        const ring = new THREE.Mesh(
+          new THREE.RingGeometry(1.08, 1.16, 32),
+          new THREE.MeshBasicMaterial({ color: 0xf97316, side: THREE.DoubleSide })
+        );
+        ring.rotation.x = -Math.PI / 2;
+        ring.position.y = 0.01;
+        scene.add(ring);
+
+        let animId;
+        const clock = new THREE.Clock();
+        const animate = () => {
+          animId = requestAnimationFrame(animate);
+          const dt = clock.getDelta();
+          const elapsed = clock.getElapsedTime();
+          if (avatarRef.current) {
+            avatarRef.current.rotation.y = rotYRef.current;
+            animateAvatar(avatarRef.current, { emote: 'none', isMoving: false }, dt, elapsed);
+          }
+          camera.position.z += (zoomRef.current - camera.position.z) * 0.12;
+          renderer.render(scene, camera);
+        };
+        animate();
+
+        const onResize = () => {
+          if (!container) return;
+          const nw = container.clientWidth || 500;
+          const nh = container.clientHeight || 500;
+          camera.aspect = nw / nh;
+          camera.updateProjectionMatrix();
+          renderer.setSize(nw, nh);
+        };
+        window.addEventListener('resize', onResize);
+
+        return () => {
+          cancelAnimationFrame(animId);
+          window.removeEventListener('resize', onResize);
+          disposeObject3D(scene);
+          renderer.dispose();
+        };
+      }, []);
+
+      // Rebuild avatar mesh when config changes
+      useEffect(() => {
+        const container = mountRef.current;
+        if (!container) return;
+        // Access scene via parent? Better: store scene ref
+      }, [avatarConfig]);
+
+      // Cleaner: keep sceneRef
+      const sceneRef = useRef(null);
+      useEffect(() => {
+        const container = mountRef.current;
+        if (!container) return;
+        const w = container.clientWidth || 500;
+        const h = container.clientHeight || 500;
+
+        const scene = new THREE.Scene();
+        sceneRef.current = scene;
+        const camera = new THREE.PerspectiveCamera(42, w / h, 0.1, 50);
+        camera.position.set(0, 1.35, zoomRef.current);
+
+        const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+        renderer.setSize(w, h);
+        renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+        renderer.shadowMap.enabled = true;
+        container.innerHTML = '';
+        container.appendChild(renderer.domElement);
+
+        scene.add(new THREE.HemisphereLight(0xffffff, 0x334155, 1.0));
+        const dir = new THREE.DirectionalLight(0xfffbeb, 1.15);
+        dir.position.set(3, 5, 4);
+        dir.castShadow = true;
+        scene.add(dir);
+
+        const ped = new THREE.Mesh(
+          new THREE.CylinderGeometry(1.05, 1.2, 0.18, 32),
+          new THREE.MeshStandardMaterial({ color: 0x1e293b, metalness: 0.4, roughness: 0.3 })
+        );
+        ped.position.y = -0.09;
+        ped.receiveShadow = true;
+        scene.add(ped);
+
+        const ring = new THREE.Mesh(
+          new THREE.RingGeometry(1.04, 1.12, 32),
+          new THREE.MeshBasicMaterial({ color: 0xec4899, side: THREE.DoubleSide })
+        );
+        ring.rotation.x = -Math.PI / 2;
+        ring.position.y = 0.01;
+        scene.add(ring);
+
+        const av = createAvatarMesh(avatarConfig, false);
+        avatarRef.current = av;
+        scene.add(av);
+
+        let animId;
+        const clock = new THREE.Clock();
+        const animate = () => {
+          animId = requestAnimationFrame(animate);
+          const dt = clock.getDelta();
+          const elapsed = clock.getElapsedTime();
+          if (avatarRef.current) {
+            avatarRef.current.rotation.y = rotYRef.current;
+            animateAvatar(avatarRef.current, { emote: 'none', isMoving: false }, dt, elapsed);
+          }
+          camera.position.z += (zoomRef.current - camera.position.z) * 0.12;
+          renderer.render(scene, camera);
+        };
+        animate();
+
+        const onResize = () => {
+          const nw = container.clientWidth || 500;
+          const nh = container.clientHeight || 500;
+          camera.aspect = nw / nh;
+          camera.updateProjectionMatrix();
+          renderer.setSize(nw, nh);
+        };
+        window.addEventListener('resize', onResize);
+
+        return () => {
+          cancelAnimationFrame(animId);
+          window.removeEventListener('resize', onResize);
+          disposeObject3D(scene);
+          renderer.dispose();
+        };
+      }, []);
+
+      useEffect(() => {
+        const scene = sceneRef.current;
+        if (!scene) return;
+        if (avatarRef.current) {
+          scene.remove(avatarRef.current);
+          disposeObject3D(avatarRef.current);
+        }
+        const av = createAvatarMesh(avatarConfig, false);
+        av.rotation.y = rotYRef.current;
+        avatarRef.current = av;
+        scene.add(av);
+      }, [avatarConfig]);
+
+      const onPointerDown = (e) => {
+        draggingRef.current = true;
+        lastXRef.current = e.clientX || e.touches?.[0]?.clientX || 0;
+      };
+      const onPointerMove = (e) => {
+        if (!draggingRef.current) return;
+        const cx = e.clientX || e.touches?.[0]?.clientX || 0;
+        rotYRef.current += (cx - lastXRef.current) * 0.012;
+        lastXRef.current = cx;
+      };
+      const onPointerUp = () => { draggingRef.current = false; };
+      const onWheel = (e) => {
+        zoomRef.current = Math.max(2.4, Math.min(5.2, zoomRef.current + e.deltaY * 0.002));
+      };
+
+      return (
+        <div
+          className="relative w-full h-full cursor-grab active:cursor-grabbing"
+          onMouseDown={onPointerDown}
+          onMouseMove={onPointerMove}
+          onMouseUp={onPointerUp}
+          onMouseLeave={onPointerUp}
+          onTouchStart={onPointerDown}
+          onTouchMove={onPointerMove}
+          onTouchEnd={onPointerUp}
+          onWheel={onWheel}
+        >
+          <div ref={mountRef} className="w-full h-full" />
+          <div className="absolute bottom-4 left-1/2 -translate-x-1/2 flex items-center gap-2 glass px-3 py-1.5 rounded-full text-xs text-slate-200 pointer-events-none">
+            <Icon name="rotate-cw" size={14} className="text-amber-400" />
+            <span>Arraste para girar 360° • Scroll para zoom</span>
+          </div>
+          <div className="absolute top-4 right-4 flex gap-1.5">
+            <button
+              onClick={() => { rotYRef.current -= 0.7; }}
+              className="glass p-2 rounded-xl text-white hover:bg-white/20 transition"
+              title="Girar Esquerda"
+            >
+              <Icon name="rotate-ccw" size={16} />
+            </button>
+            <button
+              onClick={() => { rotYRef.current += 0.7; }}
+              className="glass p-2 rounded-xl text-white hover:bg-white/20 transition"
+              title="Girar Direita"
+            >
+              <Icon name="rotate-cw" size={16} />
+            </button>
+          </div>
+        </div>
+      );
+    }
+
+    // =========================================================================
+    // MAIN APPLICATION
+    // =========================================================================
+    function App() {
+      const [screen, setScreen] = useState('creator'); // 'creator' | 'world'
+      const [creatorTab, setCreatorTab] = useState('identidade');
+
+      // Player Profile & Avatar
+      const [profile, setProfile] = useState({
+        name: 'Você',
+        identity: 'Livre',
+        pronouns: 'Elu/Delu',
+        bio: 'Bora tomar uma!',
+        flag: 'rainbow'
+      });
+
+      const [avatarConfig, setAvatarConfig] = useState({
+        body: 'padrao',
+        skin: '#d2996c',
+        hairStyle: 'cacheado',
+        hairColor: '#1e1b18',
+        outfit: 'verao',
+        topColor: '#f97316',
+        bottomColor: '#1e293b',
+        shoeColor: '#f8fafc',
+        accessories: ['oculos']
+      });
+
+      // World State
+      const [currentSceneId, setCurrentSceneId] = useState('street'); // 'street' | venueId
+      const [weather, setWeather] = useState('sunset');
+      const [transitioning, setTransitioning] = useState(null); // { label, emoji }
+      const [nearbyDoor, setNearbyDoor] = useState(null); // { type: 'enter'|'exit', venue }
+      const [playerEmote, setPlayerEmote] = useState('none');
+      const [hasDrink, setHasDrink] = useState(false);
+      const [djMode, setDjMode] = useState(false);
+
+      // Social & Chat State
+      const [chatInput, setChatInput] = useState('');
+      const [chatOpen, setChatOpen] = useState(true);
+      const [chatTab, setChatTab] = useState('current'); // 'street' | 'current'
+      const [chatLogs, setChatLogs] = useState({
+        street: [{ id: 1, sender: 'Mossoró 3D', text: 'Bem-vindo às ruas de Mossoró! Aproxime-se das portas para entrar nos rolês.', system: true }],
+        estacao: [], bar: [], partage: [], balada: [], cafe: []
+      });
+      const [bubbles, setBubbles] = useState([]); // { id, name, flag, text, x, y, isPlayer }
+      const [selectedNpc, setSelectedNpc] = useState(null);
+      const [friends, setFriends] = useState([]);
+      const [matches, setMatches] = useState([]);
+      const [showFittingRoom, setShowFittingRoom] = useState(false);
+
+      // Missions State
+      const [showMissions, setShowMissions] = useState(true);
+      const [visitedVenues, setVisitedVenues] = useState([]);
+      const [missionProgress, setMissionProgress] = useState({
+        visit_3: 0,
+        estacao_stage: 0,
+        bar_drink: 0,
+        first_match: 0
+      });
+      const allMissionsDone = useMemo(() =>
+        MISSIONS_DEF.every((m) => (missionProgress[m.id] || 0) >= m.target),
+      [missionProgress]);
+
+      // Virtual Joystick State
+      const [isTouchDevice, setIsTouchDevice] = useState(false);
+      const joystickVecRef = useRef({ x: 0, y: 0 });
+      const [joyKnob, setJoyKnob] = useState({ x: 0, y: 0 });
+
+      // Refs for 3D World Engine
+      const worldMountRef = useRef(null);
+      const engineRef = useRef({
+        scene: null,
+        camera: null,
+        renderer: null,
+        envData: null,
+        playerMesh: null,
+        playerPos: new THREE.Vector3(0, 0, 8),
+        playerRotY: Math.PI,
+        targetPos: null,
+        clickMarker: null,
+        npcs: [], // { template, mesh, pos, target, waitTimer, emote, hasDrink, speechText, speechTimer }
+        particles: null,
+        camYaw: 0,
+        camPitch: 0.48,
+        camDist: 11,
+        keys: {},
+        lastStreetPos: new THREE.Vector3(0, 0, 8),
+        playerSpeech: { text: '', timer: 0 }
+      });
+
+      const currentVenue = useMemo(() => VENUES.find((v) => v.id === currentSceneId) || null, [currentSceneId]);
+
+      useEffect(() => {
+        setIsTouchDevice('ontouchstart' in window || navigator.maxTouchPoints > 0);
+      }, []);
+
+      const toggleAccessory = (accId) => {
+        setAvatarConfig((prev) => {
+          const exists = prev.accessories.includes(accId);
+          return {
+            ...prev,
+            accessories: exists ? prev.accessories.filter((a) => a !== accId) : [...prev.accessories, accId]
+          };
+        });
+      };
+
+      const addChatMessage = useCallback((roomId, sender, text, system = false) => {
+        setChatLogs((prev) => ({
+          ...prev,
+          [roomId]: [...(prev[roomId] || []).slice(-35), { id: Date.now() + Math.random(), sender, text, system }]
+        }));
+      }, []);
+
+      // =========================================================================
+      // SCENE SWITCHER (STREET <-> INTERIORS) WITH PROPER DISPOSE
+      // =========================================================================
+      const switchScene = useCallback((targetId) => {
+        const eng = engineRef.current;
+        if (!eng.scene) return;
+
+        const targetVenue = VENUES.find((v) => v.id === targetId);
+        const leavingVenue = VENUES.find((v) => v.id === currentSceneId);
+
+        setTransitioning({
+          label: targetId === 'street' ? 'Saindo para as Ruas de Mossoró...' : `Entrando em ${targetVenue?.shortName}...`,
+          emoji: targetId === 'street' ? '🌴' : targetVenue?.emoji
+        });
+
+        setTimeout(() => {
+          // Dispose old environment
+          if (eng.envData?.root) {
+            eng.scene.remove(eng.envData.root);
+            disposeObject3D(eng.envData.root);
+          }
+          // Dispose old NPCs
+          eng.npcs.forEach((n) => {
+            eng.scene.remove(n.mesh);
+            disposeObject3D(n.mesh);
+          });
+          eng.npcs = [];
+          eng.particles?.clear();
+          eng.targetPos = null;
+          if (eng.clickMarker) eng.clickMarker.visible = false;
+
+          // Build new environment
+          if (targetId === 'street') {
+            eng.envData = buildStreetScene(eng.scene);
+            if (leavingVenue) {
+              eng.playerPos.set(leavingVenue.spawnOutside.x, 0, leavingVenue.spawnOutside.z);
+              eng.playerRotY = leavingVenue.pos.z < 0 ? 0 : Math.PI;
+            } else {
+              eng.playerPos.copy(eng.lastStreetPos);
+            }
+          } else {
+            eng.lastStreetPos.copy(eng.playerPos);
+            eng.envData = buildInteriorScene(targetId, eng.scene);
+            eng.playerPos.set(targetVenue.spawnInside.x, 0, targetVenue.spawnInside.z);
+            eng.playerRotY = Math.PI;
+
+            // Update visit_3 mission
+            setVisitedVenues((prev) => {
+              if (prev.includes(targetId)) return prev;
+              const next = [...prev, targetId];
+              setMissionProgress((mp) => ({ ...mp, visit_3: Math.min(3, next.length) }));
+              return next;
+            });
+          }
+
+          // Spawn 6-8 lively NPCs for this scene
+          const shuffled = [...NPC_TEMPLATES].sort(() => 0.5 - Math.random()).slice(0, targetId === 'street' ? 8 : 6);
+          eng.npcs = shuffled.map((tpl, idx) => {
+            const mesh = createAvatarMesh(tpl.avatar, false);
+            let nx, nz;
+            if (targetId === 'street') {
+              nx = (Math.random() - 0.5) * 38;
+              nz = (Math.random() - 0.5) * 26;
+              if (Math.abs(nx) < 4 && Math.abs(nz) < 4) nx += 6;
+            } else {
+              nx = (Math.random() - 0.5) * 16;
+              nz = (Math.random() - 0.5) * 14;
+            }
+            mesh.position.set(nx, 0, nz);
+            mesh.userData.npcId = tpl.id;
+            eng.scene.add(mesh);
+            return {
+              template: tpl,
+              mesh,
+              pos: new THREE.Vector3(nx, 0, nz),
+              target: null,
+              waitTimer: 1 + Math.random() * 3,
+              emote: targetId === 'balada' && idx % 2 === 0 ? 'dance' : 'none',
+              hasDrink: targetId === 'bar' && idx % 2 === 0,
+              speechText: '',
+              speechTimer: 2 + Math.random() * 5
+            };
+          });
+
+          setCurrentSceneId(targetId);
+          setPlayerEmote('none');
+          setDjMode(false);
+          setShowFittingRoom(false);
+          setSelectedNpc(null);
+
+          setTimeout(() => setTransitioning(null), 320);
+        }, 280);
+      }, [currentSceneId]);
+
+      // =========================================================================
+      // INITIALIZE 3D WORLD ENGINE WHEN ENTERING MOSSORÓ
+      // =========================================================================
+      useEffect(() => {
+        if (screen !== 'world') return;
+        const container = worldMountRef.current;
+        if (!container) return;
+
+        const w = container.clientWidth || window.innerWidth;
+        const h = container.clientHeight || window.innerHeight;
+
+        const scene = new THREE.Scene();
+        const wCfg = WEATHER_MODES[weather];
+        scene.background = new THREE.Color(wCfg.sky);
+        scene.fog = new THREE.FogExp2(wCfg.fog, 0.011);
+
+        const camera = new THREE.PerspectiveCamera(50, w / h, 0.1, 160);
+        const renderer = new THREE.WebGLRenderer({ antialias: true });
+        renderer.setSize(w, h);
+        renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+        renderer.shadowMap.enabled = true;
+        renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+        container.innerHTML = '';
+        container.appendChild(renderer.domElement);
+
+        // Lights
+        const hemi = new THREE.HemisphereLight(wCfg.ambient, 0x1e293b, wCfg.ambientInt);
+        scene.add(hemi);
+        const sun = new THREE.DirectionalLight(wCfg.sunColor, wCfg.sunInt);
+        sun.position.set(...wCfg.sunPos);
+        sun.castShadow = true;
+        sun.shadow.mapSize.width = 1024;
+        sun.shadow.mapSize.height = 1024;
+        sun.shadow.camera.near = 5;
+        sun.shadow.camera.far = 110;
+        const d = 42;
+        sun.shadow.camera.left = -d;
+        sun.shadow.camera.right = d;
+        sun.shadow.camera.top = d;
+        sun.shadow.camera.bottom = -d;
+        scene.add(sun);
+
+        const eng = engineRef.current;
+        eng.scene = scene;
+        eng.camera = camera;
+        eng.renderer = renderer;
+        eng.hemiLight = hemi;
+        eng.sunLight = sun;
+        eng.particles = new ParticleManager(scene);
+
+        // Click-to-move ring marker
+        const marker = new THREE.Mesh(
+          new THREE.RingGeometry(0.28, 0.44, 20),
+          new THREE.MeshBasicMaterial({ color: 0x38bdf8, side: THREE.DoubleSide })
+        );
+        marker.rotation.x = -Math.PI / 2;
+        marker.position.y = 0.06;
+        marker.visible = false;
+        scene.add(marker);
+        eng.clickMarker = marker;
+
+        // Player Avatar
+        const playerMesh = createAvatarMesh(avatarConfig, allMissionsDone);
+        eng.playerPos.set(0, 0, 8);
+        playerMesh.position.copy(eng.playerPos);
+        scene.add(playerMesh);
+        eng.playerMesh = playerMesh;
+
+        // Initial Street Scene + NPCs
+        eng.envData = buildStreetScene(scene);
+        eng.npcs = NPC_TEMPLATES.map((tpl) => {
+          const mesh = createAvatarMesh(tpl.avatar, false);
+          const nx = (Math.random() - 0.5) * 34;
+          const nz = (Math.random() - 0.5) * 24;
+          mesh.position.set(nx, 0, nz);
+          mesh.userData.npcId = tpl.id;
+          scene.add(mesh);
+          return {
+            template: tpl,
+            mesh,
+            pos: new THREE.Vector3(nx, 0, nz),
+            target: null,
+            waitTimer: 1 + Math.random() * 3,
+            emote: 'none',
+            hasDrink: false,
+            speechText: '',
+            speechTimer: 2 + Math.random() * 4
+          };
+        });
+
+        // Input Listeners
+        const onKeyDown = (e) => {
+          if (document.activeElement?.tagName === 'INPUT') return;
+          const k = e.key.toLowerCase();
+          eng.keys[k] = true;
+          if (k === 'e') {
+            window.dispatchEvent(new CustomEvent('mossoro-press-e'));
+          }
+        };
+        const onKeyUp = (e) => {
+          eng.keys[e.key.toLowerCase()] = false;
+        };
+        window.addEventListener('keydown', onKeyDown);
+        window.addEventListener('keyup', onKeyUp);
+
+        // Mouse/Touch Camera Drag & Raycast Click (Walk or Select NPC)
+        let isDragging = false;
+        let dragDist = 0;
+        let lastMX = 0, lastMY = 0;
+        const raycaster = new THREE.Raycaster();
+        const mouseVec = new THREE.Vector2();
+
+        const onPointerDown = (e) => {
+          if (e.target !== renderer.domElement) return;
+          isDragging = true;
+          dragDist = 0;
+          lastMX = e.clientX || e.touches?.[0]?.clientX || 0;
+          lastMY = e.clientY || e.touches?.[0]?.clientY || 0;
+        };
+        const onPointerMove = (e) => {
+          if (!isDragging) return;
+          const cx = e.clientX || e.touches?.[0]?.clientX || 0;
+          const cy = e.clientY || e.touches?.[0]?.clientY || 0;
+          const dx = cx - lastMX;
+          const dy = cy - lastMY;
+          dragDist += Math.hypot(dx, dy);
+          eng.camYaw -= dx * 0.007;
+          eng.camPitch = Math.max(0.18, Math.min(1.05, eng.camPitch + dy * 0.005));
+          lastMX = cx;
+          lastMY = cy;
+        };
+        const onPointerUp = (e) => {
+          if (!isDragging) return;
+          isDragging = false;
+          if (dragDist < 8 && e.target === renderer.domElement) {
+            const rect = renderer.domElement.getBoundingClientRect();
+            const cx = e.clientX ?? e.changedTouches?.[0]?.clientX ?? 0;
+            const cy = e.clientY ?? e.changedTouches?.[0]?.clientY ?? 0;
+            mouseVec.x = ((cx - rect.left) / rect.width) * 2 - 1;
+            mouseVec.y = -((cy - rect.top) / rect.height) * 2 + 1;
+            raycaster.setFromCamera(mouseVec, camera);
+
+            // Check NPC click first
+            const npcMeshes = eng.npcs.map((n) => n.mesh);
+            const npcHits = raycaster.intersectObjects(npcMeshes, true);
+            if (npcHits.length > 0) {
+              let obj = npcHits[0].object;
+              while (obj && !obj.userData.npcId) obj = obj.parent;
+              if (obj?.userData?.npcId) {
+                const found = eng.npcs.find((n) => n.template.id === obj.userData.npcId);
+                if (found) {
+                  setSelectedNpc(found.template);
+                  return;
+                }
+              }
+            }
+
+            // Otherwise ground click-to-move
+            const plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
+            const hitPt = new THREE.Vector3();
+            if (raycaster.ray.intersectPlane(plane, hitPt)) {
+              eng.targetPos = hitPt.clone();
+              marker.position.set(hitPt.x, 0.06, hitPt.z);
+              marker.visible = true;
+              setPlayerEmote('none');
+            }
+          }
+        };
+        const onWheel = (e) => {
+          if (e.target !== renderer.domElement) return;
+          eng.camDist = Math.max(5.5, Math.min(20, eng.camDist + e.deltaY * 0.008));
+        };
+
+        renderer.domElement.addEventListener('mousedown', onPointerDown);
+        window.addEventListener('mousemove', onPointerMove);
+        window.addEventListener('mouseup', onPointerUp);
+        renderer.domElement.addEventListener('touchstart', onPointerDown, { passive: true });
+        window.addEventListener('touchmove', onPointerMove, { passive: true });
+        window.addEventListener('touchend', onPointerUp);
+        renderer.domElement.addEventListener('wheel', onWheel, { passive: true });
+
+        // Collision Helper
+        const resolveCollisions = (pos) => {
+          const bound = eng.envData?.bounds || { hw: 44, hd: 44 };
+          pos.x = Math.max(-bound.hw, Math.min(bound.hw, pos.x));
+          pos.z = Math.max(-bound.hd, Math.min(bound.hd, pos.z));
+          const cols = eng.envData?.colliders || [];
+          for (const c of cols) {
+            if (c.r) {
+              const dx = pos.x - c.x, dz = pos.z - c.z;
+              const dist = Math.hypot(dx, dz);
+              const minD = c.r + 0.42;
+              if (dist < minD && dist > 0.001) {
+                pos.x = c.x + (dx / dist) * minD;
+                pos.z = c.z + (dz / dist) * minD;
+              }
+            } else if (c.hw) {
+              const px = Math.max(c.x - c.hw - 0.4, Math.min(c.x + c.hw + 0.4, pos.x));
+              const pz = Math.max(c.z - c.hd - 0.4, Math.min(c.z + c.hd + 0.4, pos.z));
+              if (Math.abs(pos.x - c.x) < c.hw + 0.4 && Math.abs(pos.z - c.z) < c.hd + 0.4) {
+                const dx1 = Math.abs(pos.x - (c.x - c.hw - 0.4));
+                const dx2 = Math.abs(pos.x - (c.x + c.hw + 0.4));
+                const dz1 = Math.abs(pos.z - (c.z - c.hd - 0.4));
+                const dz2 = Math.abs(pos.z - (c.z + c.hd + 0.4));
+                const m = Math.min(dx1, dx2, dz1, dz2);
+                if (m === dx1) pos.x = c.x - c.hw - 0.4;
+                else if (m === dx2) pos.x = c.x + c.hw + 0.4;
+                else if (m === dz1) pos.z = c.z - c.hd - 0.4;
+                else pos.z = c.z + c.hd + 0.4;
+              }
+            }
+          }
+        };
+
+        // Main Game Loop
+        let animId;
+        const clock = new THREE.Clock();
+        let uiSyncAccum = 0;
+
+        const animate = () => {
+          animId = requestAnimationFrame(animate);
+          const dt = Math.min(0.05, clock.getDelta());
+          const elapsed = clock.getElapsedTime();
+
+          // 1. Player Movement (WASD / Arrows / Joystick / Click-to-move)
+          let moveX = 0, moveZ = 0;
+          if (eng.keys['w'] || eng.keys['arrowup']) moveZ -= 1;
+          if (eng.keys['s'] || eng.keys['arrowdown']) moveZ += 1;
+          if (eng.keys['a'] || eng.keys['arrowleft']) moveX -= 1;
+          if (eng.keys['d'] || eng.keys['arrowright']) moveX += 1;
+
+          const jv = joystickVecRef.current;
+          if (Math.hypot(jv.x, jv.y) > 0.1) {
+            moveX += jv.x;
+            moveZ += jv.y;
+          }
+
+          let isMoving = false;
+          const speed = 6.8;
+
+          if (Math.hypot(moveX, moveZ) > 0.05) {
+            eng.targetPos = null;
+            marker.visible = false;
+            const len = Math.hypot(moveX, moveZ);
+            moveX /= len;
+            moveZ /= len;
+            // Rotate movement relative to camera yaw
+            const sinY = Math.sin(eng.camYaw);
+            const cosY = Math.cos(eng.camYaw);
+            const wx = moveX * cosY + moveZ * sinY;
+            const wz = -moveX * sinY + moveZ * cosY;
+
+            eng.playerPos.x += wx * speed * dt;
+            eng.playerPos.z += wz * speed * dt;
+            eng.playerRotY = Math.atan2(wx, wz);
+            isMoving = true;
+          } else if (eng.targetPos) {
+            const dx = eng.targetPos.x - eng.playerPos.x;
+            const dz = eng.targetPos.z - eng.playerPos.z;
+            const dist = Math.hypot(dx, dz);
+            if (dist < 0.25) {
+              eng.targetPos = null;
+              marker.visible = false;
+            } else {
+              eng.playerPos.x += (dx / dist) * speed * dt;
+              eng.playerPos.z += (dz / dist) * speed * dt;
+              eng.playerRotY = Math.atan2(dx, dz);
+              isMoving = true;
+            }
+          }
+
+          resolveCollisions(eng.playerPos);
+          if (eng.playerMesh) {
+            eng.playerMesh.position.copy(eng.playerPos);
+            eng.playerMesh.rotation.y = eng.playerRotY;
+            animateAvatar(eng.playerMesh, {
+              emote: isMoving ? 'none' : eng.currentEmote || 'none',
+              isMoving,
+              hasDrink: eng.hasDrink
+            }, dt, elapsed);
+          }
+
+          // 2. NPCs AI & Animations
+          eng.npcs.forEach((n) => {
+            if (n.speechTimer > 0) {
+              n.speechTimer -= dt;
+              if (n.speechTimer <= 0) {
+                if (n.speechText) {
+                  n.speechText = '';
+                  n.speechTimer = 4 + Math.random() * 6;
+                } else {
+                  const phrases = n.template.phrases;
+                  n.speechText = phrases[Math.floor(Math.random() * phrases.length)];
+                  n.speechTimer = 4.2;
+                }
+              }
+            }
+
+            let npcMoving = false;
+            if (n.emote === 'none') {
+              if (n.target) {
+                const dx = n.target.x - n.pos.x;
+                const dz = n.target.z - n.pos.z;
+                const d = Math.hypot(dx, dz);
+                if (d < 0.3) {
+                  n.target = null;
+                  n.waitTimer = 2 + Math.random() * 4;
+                } else {
+                  n.pos.x += (dx / d) * 2.4 * dt;
+                  n.pos.z += (dz / d) * 2.4 * dt;
+                  n.mesh.rotation.y = Math.atan2(dx, dz);
+                  npcMoving = true;
+                }
+              } else {
+                n.waitTimer -= dt;
+                if (n.waitTimer <= 0) {
+                  const bound = eng.envData?.bounds || { hw: 26, hd: 22 };
+                  n.target = new THREE.Vector3(
+                    (Math.random() - 0.5) * Math.min(28, bound.hw * 1.5),
+                    0,
+                    (Math.random() - 0.5) * Math.min(22, bound.hd * 1.5)
+                  );
+                }
+              }
+            }
+            resolveCollisions(n.pos);
+            n.mesh.position.copy(n.pos);
+            animateAvatar(n.mesh, { emote: n.emote, isMoving: npcMoving, hasDrink: n.hasDrink }, dt, elapsed);
+          });
+
+          // 3. Venue Visual Effects (Balada LEDs, Doors pulse)
+          if (eng.envData?.doors) {
+            eng.envData.doors.forEach((d) => {
+              d.portalMesh.scale.setScalar(1 + Math.sin(elapsed * 4) * 0.08);
+            });
+          }
+          if (eng.envData?.ledTiles?.length) {
+            if (Math.floor(elapsed * (eng.djMode ? 6 : 2)) !== Math.floor((elapsed - dt) * (eng.djMode ? 6 : 2))) {
+              const palette = [0xec4899, 0x8b5cf6, 0x06b6d4, 0x22c55e, 0xfacc15];
+              eng.envData.ledTiles.forEach((tile) => {
+                tile.material.color.setHex(palette[Math.floor(Math.random() * palette.length)]);
+              });
+            }
+          }
+
+          // 4. Particles
+          eng.particles?.update(dt);
+
+          // 5. Third-person Camera Follow
+          const camX = eng.playerPos.x + Math.sin(eng.camYaw) * Math.cos(eng.camPitch) * eng.camDist;
+          const camY = eng.playerPos.y + 1.6 + Math.sin(eng.camPitch) * eng.camDist;
+          const camZ = eng.playerPos.z + Math.cos(eng.camYaw) * Math.cos(eng.camPitch) * eng.camDist;
+          camera.position.lerp(new THREE.Vector3(camX, camY, camZ), 0.14);
+          camera.lookAt(eng.playerPos.x, eng.playerPos.y + 1.35, eng.playerPos.z);
+
+          renderer.render(scene, camera);
+
+          // 6. Sync 2D Speech Bubbles & Door Proximity (~20fps for React smoothness)
+          uiSyncAccum += dt;
+          if (uiSyncAccum > 0.05) {
+            uiSyncAccum = 0;
+
+            if (eng.playerSpeech.timer > 0) {
+              eng.playerSpeech.timer -= 0.05;
+              if (eng.playerSpeech.timer <= 0) eng.playerSpeech.text = '';
+            }
+
+            // Door proximity check
+            let foundDoor = null;
+            if (eng.envData?.doors) {
+              for (const d of eng.envData.doors) {
+                if (Math.hypot(eng.playerPos.x - d.x, eng.playerPos.z - d.z) < 2.6) {
+                  foundDoor = { type: 'enter', venue: d.venue };
+                  break;
+                }
+              }
+            } else if (eng.envData?.exitDoorPos) {
+              const ed = eng.envData.exitDoorPos;
+              if (Math.hypot(eng.playerPos.x - ed.x, eng.playerPos.z - ed.z) < 2.6) {
+                foundDoor = { type: 'exit' };
+              }
+            }
+            setNearbyDoor((prev) => {
+              if (prev?.type === foundDoor?.type && prev?.venue?.id === foundDoor?.venue?.id) return prev;
+              return foundDoor;
+            });
+
+            // Project 3D Head positions to 2D screen coords
+            const nextBubbles = [];
+            const projectHead = (pos, id, name, flag, text, isPlayer = false) => {
+              const v = new THREE.Vector3(pos.x, 2.25, pos.z);
+              v.project(camera);
+              if (v.z > 1) return;
+              const sx = (v.x * 0.5 + 0.5) * (container.clientWidth || window.innerWidth);
+              const sy = (-v.y * 0.5 + 0.5) * (container.clientHeight || window.innerHeight);
+              nextBubbles.push({ id, name, flag, text, x: sx, y: sy, isPlayer });
+            };
+
+            projectHead(eng.playerPos, 'player', eng.profileName || 'Você', eng.profileFlag, eng.playerSpeech.text, true);
+            eng.npcs.forEach((n) => {
+              projectHead(n.pos, n.template.id, n.template.name, n.template.flag, n.speechText, false);
+            });
+            setBubbles(nextBubbles);
+          }
+        };
+        animate();
+
+        const onResize = () => {
+          const nw = container.clientWidth || window.innerWidth;
+          const nh = container.clientHeight || window.innerHeight;
+          camera.aspect = nw / nh;
+          camera.updateProjectionMatrix();
+          renderer.setSize(nw, nh);
+        };
+        window.addEventListener('resize', onResize);
+
+        return () => {
+          cancelAnimationFrame(animId);
+          window.removeEventListener('resize', onResize);
+          window.removeEventListener('keydown', onKeyDown);
+          window.removeEventListener('keyup', onKeyUp);
+          window.removeEventListener('mousemove', onPointerMove);
+          window.removeEventListener('mouseup', onPointerUp);
+          window.removeEventListener('touchmove', onPointerMove);
+          window.removeEventListener('touchend', onPointerUp);
+          disposeObject3D(scene);
+          renderer.dispose();
+        };
+      }, [screen]);
+
+      // Sync React state -> Engine Refs
+      useEffect(() => {
+        const eng = engineRef.current;
+        eng.currentEmote = playerEmote;
+        eng.hasDrink = hasDrink;
+        eng.djMode = djMode;
+        eng.profileName = profile.name;
+        eng.profileFlag = profile.flag;
+      }, [playerEmote, hasDrink, djMode, profile]);
+
+      // Rebuild Player 3D Mesh when avatarConfig or reward changes in-game
+      useEffect(() => {
+        const eng = engineRef.current;
+        if (!eng.scene || !eng.playerMesh) return;
+        eng.scene.remove(eng.playerMesh);
+        disposeObject3D(eng.playerMesh);
+        const newMesh = createAvatarMesh(avatarConfig, allMissionsDone);
+        newMesh.position.copy(eng.playerPos);
+        newMesh.rotation.y = eng.playerRotY;
+        eng.playerMesh = newMesh;
+        eng.scene.add(newMesh);
+      }, [avatarConfig, allMissionsDone]);
+
+      // Sync Weather Lighting
+      useEffect(() => {
+        const eng = engineRef.current;
+        if (!eng.scene) return;
+        const wCfg = WEATHER_MODES[weather];
+        eng.scene.background = new THREE.Color(wCfg.sky);
+        eng.scene.fog = new THREE.FogExp2(wCfg.fog, 0.011);
+        if (eng.hemiLight) {
+          eng.hemiLight.color.setHex(wCfg.ambient);
+          eng.hemiLight.intensity = wCfg.ambientInt;
+        }
+        if (eng.sunLight) {
+          eng.sunLight.color.setHex(wCfg.sunColor);
+          eng.sunLight.intensity = wCfg.sunInt;
+          eng.sunLight.position.set(...wCfg.sunPos);
+        }
+        if (eng.envData?.lamps) {
+          eng.envData.lamps.forEach((l) => { l.intensity = wCfg.night ? 1.5 : 0; });
+        }
+      }, [weather, currentSceneId]);
+
+      // Handle [E] key for doors
+      useEffect(() => {
+        const handler = () => {
+          if (!nearbyDoor) return;
+          if (nearbyDoor.type === 'enter') switchScene(nearbyDoor.venue.id);
+          else if (nearbyDoor.type === 'exit') switchScene('street');
+        };
+        window.addEventListener('mossoro-press-e', handler);
+        return () => window.removeEventListener('mossoro-press-e', handler);
+      }, [nearbyDoor, switchScene]);
+
+      // =========================================================================
+      // SOCIAL ACTIONS, EMOTES, CHAT & VENUE INTERACTIONS
+      // =========================================================================
+      const triggerEmote = (emoteId) => {
+        setPlayerEmote((prev) => (prev === emoteId ? 'none' : emoteId));
+        const eng = engineRef.current;
+        if (emoteId === 'kiss') {
+          eng.particles?.spawnBurst(eng.playerPos, 'heart', 14);
+        } else if (emoteId === 'toast') {
+          setHasDrink(true);
+          eng.particles?.spawnBurst(eng.playerPos, 'confetti', 10);
+        }
+      };
+
+      const handleSendChat = (e) => {
+        e.preventDefault();
+        const txt = chatInput.trim();
+        if (!txt) return;
+        const eng = engineRef.current;
+        eng.playerSpeech = { text: txt, timer: 4.5 };
+        addChatMessage(currentSceneId, profile.name || 'Você', txt);
+        setChatInput('');
+
+        // Nearby NPC reacts!
+        const nearbyNpc = eng.npcs.find((n) => n.pos.distanceTo(eng.playerPos) < 9);
+        if (nearbyNpc) {
+          setTimeout(() => {
+            const reply = nearbyNpc.template.phrases[Math.floor(Math.random() * nearbyNpc.template.phrases.length)];
+            nearbyNpc.speechText = reply;
+            nearbyNpc.speechTimer = 4.2;
+            addChatMessage(currentSceneId, nearbyNpc.template.name, reply);
+          }, 900);
+        }
+      };
+
+      const handleNpcAction = (action) => {
+        if (!selectedNpc) return;
+        const eng = engineRef.current;
+        const npcObj = eng.npcs.find((n) => n.template.id === selectedNpc.id);
+
+        if (action === 'hi') {
+          eng.playerSpeech = { text: `Oi, ${selectedNpc.name}! 👋`, timer: 3.5 };
+          if (npcObj) {
+            npcObj.emote = 'wave';
+            npcObj.speechText = `Oiê! Tudo bem? 😄`;
+            npcObj.speechTimer = 4;
+            setTimeout(() => { if (npcObj) npcObj.emote = 'none'; }, 2500);
+          }
+          addChatMessage(currentSceneId, profile.name, `Acenou para ${selectedNpc.name}`);
+        } else if (action === 'match') {
+          if (!matches.includes(selectedNpc.id)) setMatches((m) => [...m, selectedNpc.id]);
+          setMissionProgress((mp) => ({ ...mp, first_match: 1 }));
+          if (npcObj) {
+            eng.particles?.spawnBurst(npcObj.pos, 'heart', 20);
+            npcObj.speechText = `Deu Match! ❤️ Bora conversar!`;
+            npcObj.speechTimer = 4.5;
+          }
+          addChatMessage(currentSceneId, 'Sistema', `❤️ Você deu Match com ${selectedNpc.name}!`, true);
+        } else if (action === 'drink') {
+          setHasDrink(true);
+          if (currentSceneId === 'bar') setMissionProgress((mp) => ({ ...mp, bar_drink: 1 }));
+          if (npcObj) {
+            npcObj.hasDrink = true;
+            npcObj.emote = 'toast';
+            eng.particles?.spawnBurst(npcObj.pos, 'confetti', 16);
+            npcObj.speechText = `Valeu pelo drink! Saúde! 🍻`;
+            npcObj.speechTimer = 4.5;
+            setTimeout(() => { if (npcObj) npcObj.emote = 'none'; }, 2500);
+          }
+          addChatMessage(currentSceneId, profile.name, `Pagou um drink para ${selectedNpc.name} 🍹`);
+        } else if (action === 'dance') {
+          setPlayerEmote('dance');
+          if (npcObj) {
+            npcObj.emote = 'dance';
+            npcObj.speechText = `Bora dançar! 💃`;
+            npcObj.speechTimer = 4;
+          }
+        } else if (action === 'friend') {
+          if (!friends.includes(selectedNpc.id)) setFriends((f) => [...f, selectedNpc.id]);
+          addChatMessage(currentSceneId, 'Sistema', `🤝 ${selectedNpc.name} agora está na sua lista de amigos!`, true);
+        }
+      };
+
+      const handleVenueAction = () => {
+        const eng = engineRef.current;
+        if (currentSceneId === 'estacao') {
+          eng.playerPos.set(0, 0.9, -8.5);
+          setPlayerEmote('dance');
+          eng.particles?.spawnBurst(eng.playerPos, 'confetti', 40);
+          setMissionProgress((mp) => ({ ...mp, estacao_stage: 1 }));
+          addChatMessage('estacao', 'Sistema', '🎤 Você subiu no palco da Estação das Artes! Chuva de confetes!', true);
+        } else if (currentSceneId === 'bar') {
+          setHasDrink(true);
+          setPlayerEmote('toast');
+          eng.particles?.spawnBurst(eng.playerPos, 'confetti', 18);
+          setMissionProgress((mp) => ({ ...mp, bar_drink: 1 }));
+          addChatMessage('bar', 'Barman', 'Saiu um drink trincando no capricho! 🍹');
+        } else if (currentSceneId === 'partage') {
+          setShowFittingRoom(true);
+        } else if (currentSceneId === 'balada') {
+          setDjMode((d) => !d);
+          setPlayerEmote('dance');
+          eng.npcs.forEach((n) => { n.emote = 'dance'; });
+          eng.particles?.spawnBurst(new THREE.Vector3(0, 0.5, 0), 'neon', 45);
+          addChatMessage('balada', 'DJ Mossoró', '🪩 MODO FESTA ATIVADO! Todo mundo na pista!', true);
+        } else if (currentSceneId === 'cafe') {
+          eng.playerPos.set(-1.35, 0, 3.5);
+          eng.playerRotY = Math.PI / 2;
+          setPlayerEmote('sit');
+          eng.particles?.spawnBurst(eng.playerPos, 'heart', 20);
+          addChatMessage('cafe', 'Sistema', '☕ Você sentou na Mesa de Bate-Papo / Paquera!', true);
+        }
+      };
+
+      const handleTeleport = (venue) => {
+        if (currentSceneId !== 'street') {
+          switchScene('street');
+          setTimeout(() => {
+            engineRef.current.playerPos.set(venue.spawnOutside.x, 0, venue.spawnOutside.z);
+          }, 350);
+        } else {
+          engineRef.current.playerPos.set(venue.spawnOutside.x, 0, venue.spawnOutside.z);
+          engineRef.current.targetPos = null;
+        }
+      };
+
+      // =========================================================================
+      // RENDER: 1. INCLUSIVE 3D AVATAR CREATOR
+      // =========================================================================
+      if (screen === 'creator') {
+        const selectedFlag = FLAGS.find((f) => f.id === profile.flag);
+        return (
+          <div className="min-h-screen w-full bg-gradient-to-br from-slate-950 via-indigo-950 to-slate-900 text-white flex flex-col lg:flex-row overflow-hidden">
+            {/* Left: 3D Studio Preview */}
+            <div className="relative flex-1 min-h-[340px] lg:h-screen flex flex-col">
+              {/* Brand Header */}
+              <div className="absolute top-4 left-4 z-10 flex items-center gap-3">
+                <div className="w-11 h-11 rounded-2xl bg-gradient-to-tr from-orange-500 to-pink-500 flex items-center justify-center shadow-lg shadow-orange-500/30">
+                  <Icon name="sparkles" size={22} className="text-white" />
+                </div>
+                <div>
+                  <h1 className="text-xl lg:text-2xl font-extrabold tracking-tight">Mossoró 3D</h1>
+                  <p className="text-xs text-amber-300 font-medium">Cidade Social & Rolês</p>
+                </div>
+              </div>
+
+              {/* Live Nameplate Preview */}
+              <div className="absolute top-20 left-1/2 -translate-x-1/2 z-10 pointer-events-none flex flex-col items-center">
+                <div className="glass px-4 py-1.5 rounded-full flex items-center gap-2 shadow-xl">
+                  {selectedFlag?.emoji && <span>{selectedFlag.emoji}</span>}
+                  <span className="font-bold text-sm">{profile.name || 'Seu Nome'}</span>
+                  <span className="text-[11px] px-2 py-0.5 rounded-full bg-white/10 text-sky-300">{profile.pronouns}</span>
+                </div>
+                <span className="text-[11px] text-slate-300 mt-1 bg-slate-950/60 px-2.5 py-0.5 rounded-full">
+                  "{profile.bio}"
+                </span>
+              </div>
+
+              <AvatarStudioPreview avatarConfig={avatarConfig} flag={profile.flag} />
+            </div>
+
+            {/* Right: Customization Panel */}
+            <div className="w-full lg:w-[460px] glass border-l border-white/10 flex flex-col h-[58vh] lg:h-screen">
+              <div className="p-4 border-b border-white/10">
+                <h2 className="text-lg font-bold flex items-center gap-2">
+                  <Icon name="user-check" size={18} className="text-pink-400" />
+                  Crie seu Avatar Inclusivo
+                </h2>
+                <div className="grid grid-cols-4 gap-1.5 mt-3">
+                  {[
+                    { id: 'identidade', label: 'Identidade' },
+                    { id: 'corpo', label: 'Corpo/Cabelo' },
+                    { id: 'roupas', label: 'Roupas' },
+                    { id: 'acessorios', label: 'Acessórios' }
+                  ].map((t) => (
+                    <button
+                      key={t.id}
+                      onClick={() => setCreatorTab(t.id)}
+                      className={`py-2 px-2 rounded-xl text-xs font-semibold transition ${
+                        creatorTab === t.id
+                          ? 'bg-gradient-to-r from-orange-500 to-pink-500 text-white shadow-md'
+                          : 'bg-white/5 text-slate-300 hover:bg-white/10'
+                      }`}
+                    >
+                      {t.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="flex-1 overflow-y-auto custom-scroll p-4 space-y-4">
+                {creatorTab === 'identidade' && (
+                  <>
+                    <div>
+                      <label className="text-xs font-semibold text-slate-300 block mb-1.5">Nome no Rolê</label>
+                      <input
+                        type="text"
+                        maxLength={18}
+                        value={profile.name}
+                        onChange={(e) => setProfile({ ...profile, name: e.target.value })}
+                        placeholder="Como quer ser chamado?"
+                        className="w-full bg-white/10 border border-white/15 rounded-xl px-3.5 py-2.5 text-sm text-white focus:outline-none focus:border-pink-400"
+                      />
+                    </div>
+                    <div>
+                      <label className="text-xs font-semibold text-slate-300 block mb-1.5">Identidade / Expressão Livre</label>
+                      <div className="flex flex-wrap gap-1.5">
+                        {IDENTITIES.map((id) => (
+                          <button
+                            key={id}
+                            onClick={() => setProfile({ ...profile, identity: id })}
+                            className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition ${
+                              profile.identity === id ? 'bg-pink-500 text-white' : 'bg-white/10 text-slate-300 hover:bg-white/15'
+                            }`}
+                          >
+                            {id}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                    <div>
+                      <label className="text-xs font-semibold text-slate-300 block mb-1.5">Pronomes</label>
+                      <div className="flex flex-wrap gap-1.5 mb-2">
+                        {PRONOUN_PRESETS.map((pr) => (
+                          <button
+                            key={pr}
+                            onClick={() => setProfile({ ...profile, pronouns: pr })}
+                            className={`px-2.5 py-1 rounded-lg text-xs font-medium ${
+                              profile.pronouns === pr ? 'bg-sky-500 text-white' : 'bg-white/10 text-slate-300'
+                            }`}
+                          >
+                            {pr}
+                          </button>
+                        ))}
+                      </div>
+                      <input
+                        type="text"
+                        maxLength={16}
+                        value={profile.pronouns}
+                        onChange={(e) => setProfile({ ...profile, pronouns: e.target.value })}
+                        className="w-full bg-white/10 border border-white/15 rounded-xl px-3 py-2 text-xs text-white focus:outline-none"
+                      />
+                    </div>
+                    <div>
+                      <label className="text-xs font-semibold text-slate-300 block mb-1.5">Bio Curta de Rolê</label>
+                      <input
+                        type="text"
+                        maxLength={42}
+                        value={profile.bio}
+                        onChange={(e) => setProfile({ ...profile, bio: e.target.value })}
+                        className="w-full bg-white/10 border border-white/15 rounded-xl px-3 py-2 text-xs text-white focus:outline-none mb-2"
+                      />
+                      <div className="flex flex-wrap gap-1.5">
+                        {BIO_PRESETS.map((b) => (
+                          <button
+                            key={b}
+                            onClick={() => setProfile({ ...profile, bio: b })}
+                            className="text-[11px] bg-white/5 hover:bg-white/15 px-2.5 py-1 rounded-lg text-slate-300"
+                          >
+                            {b}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                    <div>
+                      <label className="text-xs font-semibold text-slate-300 block mb-1.5">Crachá / Bandeira Flutuante</label>
+                      <div className="grid grid-cols-3 gap-1.5">
+                        {FLAGS.map((fl) => (
+                          <button
+                            key={fl.id}
+                            onClick={() => setProfile({ ...profile, flag: fl.id })}
+                            className={`px-2.5 py-2 rounded-xl text-xs font-medium flex items-center gap-1.5 transition ${
+                              profile.flag === fl.id ? 'bg-white/25 ring-2 ring-amber-400' : 'bg-white/5 hover:bg-white/10'
+                            }`}
+                          >
+                            <span>{fl.emoji || '🚫'}</span>
+                            <span className="truncate">{fl.label}</span>
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  </>
+                )}
+
+                {creatorTab === 'corpo' && (
+                  <>
+                    <div>
+                      <label className="text-xs font-semibold text-slate-300 block mb-1.5">Silhueta / Corpo</label>
+                      <div className="grid grid-cols-2 gap-2">
+                        {BODIES.map((b) => (
+                          <button
+                            key={b.id}
+                            onClick={() => setAvatarConfig({ ...avatarConfig, body: b.id })}
+                            className={`py-2 px-3 rounded-xl text-xs font-semibold ${
+                              avatarConfig.body === b.id ? 'bg-orange-500 text-white' : 'bg-white/10 text-slate-300'
+                            }`}
+                          >
+                            {b.label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                    <div>
+                      <label className="text-xs font-semibold text-slate-300 block mb-1.5">Tom de Pele</label>
+                      <div className="flex flex-wrap gap-2">
+                        {SKIN_TONES.map((c) => (
+                          <button
+                            key={c}
+                            onClick={() => setAvatarConfig({ ...avatarConfig, skin: c })}
+                            className={`w-8 h-8 rounded-full transition ${
+                              avatarConfig.skin === c ? 'ring-2 ring-white scale-110' : ''
+                            }`}
+                            style={{ backgroundColor: c }}
+                          />
+                        ))}
+                      </div>
+                    </div>
+                    <div>
+                      <label className="text-xs font-semibold text-slate-300 block mb-1.5">Estilo de Cabelo</label>
+                      <div className="flex flex-wrap gap-1.5">
+                        {HAIR_STYLES.map((h) => (
+                          <button
+                            key={h.id}
+                            onClick={() => setAvatarConfig({ ...avatarConfig, hairStyle: h.id })}
+                            className={`px-3 py-1.5 rounded-xl text-xs font-semibold ${
+                              avatarConfig.hairStyle === h.id ? 'bg-pink-500 text-white' : 'bg-white/10 text-slate-300'
+                            }`}
+                          >
+                            {h.label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                    <div>
+                      <label className="text-xs font-semibold text-slate-300 block mb-1.5">Cor do Cabelo</label>
+                      <div className="flex flex-wrap gap-2">
+                        {HAIR_COLORS.map((c) => (
+                          <button
+                            key={c}
+                            onClick={() => setAvatarConfig({ ...avatarConfig, hairColor: c })}
+                            className={`w-7 h-7 rounded-full transition ${
+                              avatarConfig.hairColor === c ? 'ring-2 ring-white scale-110' : ''
+                            }`}
+                            style={{ backgroundColor: c }}
+                          />
+                        ))}
+                      </div>
+                    </div>
+                  </>
+                )}
+
+                {creatorTab === 'roupas' && (
+                  <>
+                    <div>
+                      <label className="text-xs font-semibold text-slate-300 block mb-1.5">Estilo do Look</label>
+                      <div className="flex flex-wrap gap-1.5">
+                        {OUTFIT_STYLES.map((o) => (
+                          <button
+                            key={o.id}
+                            onClick={() => setAvatarConfig({ ...avatarConfig, outfit: o.id })}
+                            className={`px-3 py-1.5 rounded-xl text-xs font-semibold ${
+                              avatarConfig.outfit === o.id ? 'bg-cyan-500 text-slate-950' : 'bg-white/10 text-slate-300'
+                            }`}
+                          >
+                            {o.label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                    {[
+                      { key: 'topColor', label: 'Cor da Blusa / Camisa' },
+                      { key: 'bottomColor', label: 'Cor da Calça / Shorts / Saia' },
+                      { key: 'shoeColor', label: 'Cor dos Calçados' }
+                    ].map((item) => (
+                      <div key={item.key}>
+                        <label className="text-xs font-semibold text-slate-300 block mb-1.5">{item.label}</label>
+                        <div className="flex flex-wrap gap-2">
+                          {CLOTH_COLORS.map((c) => (
+                            <button
+                              key={c}
+                              onClick={() => setAvatarConfig({ ...avatarConfig, [item.key]: c })}
+                              className={`w-7 h-7 rounded-full border border-white/20 transition ${
+                                avatarConfig[item.key] === c ? 'ring-2 ring-amber-400 scale-110' : ''
+                              }`}
+                              style={{ backgroundColor: c }}
+                            />
+                          ))}
+                        </div>
+                      </div>
+                    ))}
+                  </>
+                )}
+
+                {creatorTab === 'acessorios' && (
+                  <div>
+                    <label className="text-xs font-semibold text-slate-300 block mb-2">Acessórios Divertidos (combine à vontade!)</label>
+                    <div className="grid grid-cols-2 gap-2">
+                      {ACCESSORIES.map((acc) => {
+                        const active = avatarConfig.accessories.includes(acc.id);
+                        return (
+                          <button
+                            key={acc.id}
+                            onClick={() => toggleAccessory(acc.id)}
+                            className={`p-3 rounded-xl text-xs font-semibold flex items-center gap-2 transition ${
+                              active ? 'bg-gradient-to-r from-amber-500/30 to-pink-500/30 ring-2 ring-amber-400 text-white' : 'bg-white/5 text-slate-300 hover:bg-white/10'
+                            }`}
+                          >
+                            <span className="text-base">{acc.emoji}</span>
+                            <span>{acc.label}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              <div className="p-4 border-t border-white/10">
+                <button
+                  onClick={() => setScreen('world')}
+                  className="w-full py-3.5 rounded-2xl bg-gradient-to-r from-orange-500 via-pink-500 to-purple-600 hover:brightness-110 active:scale-[0.99] transition font-display font-extrabold text-base tracking-wide shadow-xl shadow-pink-500/30 flex items-center justify-center gap-2"
+                >
+                  <span>ENTRAR EM MOSSORÓ</span>
+                  <Icon name="arrow-right" size={20} />
+                </button>
+              </div>
+            </div>
+          </div>
+        );
+      }
+
+      // =========================================================================
+      // RENDER: 2. MOSSORÓ 3D WORLD & GLASSMORPHISM HUD
+      // =========================================================================
+      const activeMessages = chatLogs[chatTab === 'street' ? 'street' : currentSceneId] || [];
+
+      return (
+        <div className="relative w-full h-screen min-h-screen overflow-hidden bg-slate-950 text-white">
+          {/* 3D Canvas */}
+          <div ref={worldMountRef} className="fixed inset-0 w-full h-full" />
+
+          {/* 3D Projected Nameplates & Speech Bubbles */}
+          <div className="fixed inset-0 pointer-events-none overflow-hidden z-10">
+            {bubbles.map((b) => {
+              const fl = FLAGS.find((f) => f.id === b.flag);
+              return (
+                <div
+                  key={b.id}
+                  style={{ left: `${b.x}px`, top: `${b.y}px` }}
+                  className="absolute -translate-x-1/2 -translate-y-full flex flex-col items-center"
+                >
+                  {b.text && (
+                    <div className="bubble-anim mb-1.5 max-w-[190px] bg-white text-slate-900 text-xs font-semibold px-3 py-1.5 rounded-2xl shadow-lg border border-slate-200 text-center leading-snug">
+                      {b.text}
+                    </div>
+                  )}
+                  <div className={`px-2 py-0.5 rounded-full text-[11px] font-bold flex items-center gap-1 shadow ${
+                    b.isPlayer ? 'bg-gradient-to-r from-orange-500 to-pink-500 text-white' : 'bg-slate-900/80 text-slate-100 border border-white/15'
+                  }`}>
+                    {fl?.emoji && <span>{fl.emoji}</span>}
+                    <span>{b.name}</span>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+
+          {/* TOP-LEFT HUD: Location Badge + Exit Button + Venue Exclusive Action */}
+          <div className="fixed top-3 left-3 z-20 flex flex-col gap-2 max-w-[320px]">
+            <div className="glass px-3.5 py-2 rounded-2xl flex items-center gap-2.5 shadow-xl">
+              <span className="text-lg">{currentVenue ? currentVenue.emoji : '📍'}</span>
+              <div className="min-w-0">
+                <div className="text-[10px] uppercase tracking-wider text-amber-300 font-bold">
+                  {currentVenue ? 'Ambiente Fechado' : 'Ruas de Mossoró'}
+                </div>
+                <div className="text-sm font-bold truncate">
+                  {currentVenue ? currentVenue.shortName : 'Centro & Praça do Pax'}
+                </div>
+              </div>
+              {currentVenue && (
+                <button
+                  onClick={() => switchScene('street')}
+                  className="ml-1 px-2.5 py-1.5 rounded-xl bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-bold text-xs flex items-center gap-1 transition shrink-0"
+                >
+                  <Icon name="door-open" size={14} />
+                  <span>Sair para a Rua</span>
+                </button>
+              )}
+            </div>
+
+            {currentVenue && (
+              <button
+                onClick={handleVenueAction}
+                className="glass hover:bg-white/20 px-3.5 py-2 rounded-2xl flex items-center gap-2 text-xs font-bold text-amber-300 border-amber-400/30 shadow-lg transition w-fit"
+              >
+                <span className="text-base">{currentVenue.actionEmoji}</span>
+                <span>{currentVenue.actionLabel}</span>
+              </button>
+            )}
+          </div>
+
+          {/* TOP-RIGHT HUD: Weather, Stats, Minimap & Teleporte */}
+          <div className="fixed top-3 right-3 z-20 flex flex-col items-end gap-2">
+            <div className="flex items-center gap-1.5">
+              {/* Weather Switcher */}
+              <div className="glass p-1 rounded-2xl flex items-center gap-1">
+                {Object.values(WEATHER_MODES).map((w) => (
+                  <button
+                    key={w.id}
+                    onClick={() => setWeather(w.id)}
+                    title={w.label}
+                    className={`px-2 py-1 rounded-xl text-xs font-semibold transition ${
+                      weather === w.id ? 'bg-white/20 text-white' : 'text-slate-300 hover:bg-white/10'
+                    }`}
+                  >
+                    {w.emoji}
+                  </button>
+                ))}
+              </div>
+
+              {/* Friends & Matches */}
+              <div className="glass px-3 py-1.5 rounded-2xl flex items-center gap-3 text-xs font-bold">
+                <span className="flex items-center gap-1 text-pink-400" title="Matches">
+                  ❤️ {matches.length}
+                </span>
+                <span className="flex items-center gap-1 text-sky-400" title="Amigos">
+                  🤝 {friends.length}
+                </span>
+              </div>
+
+              <button
+                onClick={() => setShowMissions((s) => !s)}
+                className="glass px-2.5 py-1.5 rounded-2xl text-xs font-bold flex items-center gap-1 hover:bg-white/15"
+              >
+                <span>🏆</span>
+                <span className="hidden sm:inline">Missões</span>
+              </button>
+            </div>
+
+            {/* Stylized Minimap + Teleporte Rápido */}
+            <div className="glass p-2.5 rounded-2xl w-52 hidden md:block">
+              <div className="text-[10px] font-bold uppercase tracking-wider text-slate-300 mb-1.5 flex items-center justify-between">
+                <span>Mapa & Teleporte</span>
+                <span className="text-amber-300">5 Rolês</span>
+              </div>
+              <div className="space-y-1">
+                {VENUES.map((v) => (
+                  <button
+                    key={v.id}
+                    onClick={() => handleTeleport(v)}
+                    className={`w-full text-left px-2 py-1 rounded-lg text-[11px] font-semibold flex items-center justify-between transition ${
+                      currentSceneId === v.id ? 'bg-white/20 text-amber-300' : 'hover:bg-white/10 text-slate-200'
+                    }`}
+                  >
+                    <span className="truncate">{v.emoji} {v.shortName}</span>
+                    <Icon name="navigation" size={11} className="text-slate-400 shrink-0" />
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {/* Collapsible Missions Panel */}
+            {showMissions && (
+              <div className="glass p-3 rounded-2xl w-56 space-y-2">
+                <div className="flex items-center justify-between text-xs font-bold">
+                  <span className="flex items-center gap-1.5">
+                    <span>🎯</span> Missões de Rolê
+                  </span>
+                  {allMissionsDone && <span className="text-amber-400">👑 Coroa Liberada!</span>}
+                </div>
+                <div className="space-y-1.5">
+                  {MISSIONS_DEF.map((m) => {
+                    const val = missionProgress[m.id] || 0;
+                    const done = val >= m.target;
+                    return (
+                      <div key={m.id} className={`text-[11px] p-1.5 rounded-xl ${done ? 'bg-emerald-500/20 text-emerald-200' : 'bg-white/5 text-slate-300'}`}>
+                        <div className="flex items-center justify-between font-semibold">
+                          <span>{done ? '✅' : '⭕'} {m.title}</span>
+                          <span>{val}/{m.target}</span>
+                        </div>
+                        <div className="text-[10px] opacity-80">{m.desc}</div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+          </div>
+
+          {/* INTERACTIVE DOOR PROMPT */}
+          {nearbyDoor && (
+            <div className="fixed bottom-32 left-1/2 -translate-x-1/2 z-30 float-slow">
+              <button
+                onClick={() => switchScene(nearbyDoor.type === 'enter' ? nearbyDoor.venue.id : 'street')}
+                className="px-5 py-3 rounded-2xl bg-gradient-to-r from-orange-500 to-pink-500 text-white font-bold text-sm shadow-2xl shadow-pink-500/40 flex items-center gap-2.5 border-2 border-white/40 hover:scale-105 transition"
+              >
+                <span className="text-lg">🚪</span>
+                <span>
+                  {nearbyDoor.type === 'enter'
+                    ? `Pressione [E] ou Clique para Entrar em ${nearbyDoor.venue.shortName}`
+                    : 'Pressione [E] ou Clique para Sair para a Rua'}
+                </span>
+              </button>
+            </div>
+          )}
+
+          {/* BOTTOM-LEFT: Collapsible Chat History + Input */}
+          <div className="fixed bottom-3 left-3 z-20 w-[300px] sm:w-[340px] flex flex-col gap-2">
+            {chatOpen && (
+              <div className="glass rounded-2xl p-2.5 flex flex-col gap-2">
+                <div className="flex items-center justify-between border-b border-white/10 pb-1.5">
+                  <div className="flex gap-1">
+                    <button
+                      onClick={() => setChatTab('current')}
+                      className={`px-2 py-0.5 rounded-lg text-[11px] font-bold ${
+                        chatTab === 'current' ? 'bg-pink-500 text-white' : 'text-slate-300 hover:bg-white/10'
+                      }`}
+                    >
+                      {currentVenue ? currentVenue.shortName : 'Chat da Rua'}
+                    </button>
+                    {currentVenue && (
+                      <button
+                        onClick={() => setChatTab('street')}
+                        className={`px-2 py-0.5 rounded-lg text-[11px] font-bold ${
+                          chatTab === 'street' ? 'bg-sky-500 text-slate-950' : 'text-slate-300 hover:bg-white/10'
+                        }`}
+                      >
+                        Chat da Rua
+                      </button>
+                    )}
+                  </div>
+                  <button onClick={() => setChatOpen(false)} className="text-slate-400 hover:text-white text-xs">
+                    Ocultar
+                  </button>
+                </div>
+                <div className="h-28 overflow-y-auto custom-scroll space-y-1 text-xs pr-1">
+                  {activeMessages.length === 0 && (
+                    <div className="text-slate-400 italic text-[11px]">Ninguém falou aqui ainda. Diga oi!</div>
+                  )}
+                  {activeMessages.map((msg) => (
+                    <div key={msg.id} className={msg.system ? 'text-amber-300 italic' : 'text-slate-100'}>
+                      {!msg.system && <span className="font-bold text-pink-300">{msg.sender}: </span>}
+                      <span>{msg.text}</span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            <form onSubmit={handleSendChat} className="flex items-center gap-1.5">
+              {!chatOpen && (
+                <button
+                  type="button"
+                  onClick={() => setChatOpen(true)}
+                  className="glass p-2.5 rounded-xl text-white hover:bg-white/15"
+                  title="Abrir Chat"
+                >
+                  <Icon name="message-circle" size={18} />
+                </button>
+              )}
+              <input
+                type="text"
+                value={chatInput}
+                onChange={(e) => setChatInput(e.target.value)}
+                placeholder="Falar no balão 3D..."
+                className="flex-1 glass rounded-xl px-3.5 py-2.5 text-xs text-white placeholder-slate-400 focus:outline-none focus:border-pink-400"
+              />
+              <button
+                type="submit"
+                className="px-3.5 py-2.5 rounded-xl bg-gradient-to-r from-orange-500 to-pink-500 font-bold text-xs shadow-lg hover:brightness-110"
+              >
+                Enviar
+              </button>
+            </form>
+          </div>
+
+          {/* BOTTOM-RIGHT: Emotes Bar */}
+          <div className="fixed bottom-3 right-3 z-20 flex flex-wrap justify-end gap-1.5 max-w-[340px]">
+            {EMOTES.map((em) => (
+              <button
+                key={em.id}
+                onClick={() => triggerEmote(em.id)}
+                className={`glass px-2.5 py-2 rounded-xl text-xs font-semibold flex items-center gap-1 transition ${
+                  playerEmote === em.id ? 'bg-pink-500/80 ring-2 ring-white' : 'hover:bg-white/20'
+                }`}
+                title={em.label}
+              >
+                <span>{em.emoji}</span>
+                <span className="hidden sm:inline">{em.label}</span>
+              </button>
+            ))}
+          </div>
+
+          {/* VIRTUAL JOYSTICK (Touch / Mobile) */}
+          {isTouchDevice && (
+            <div
+              className="fixed bottom-24 left-6 z-20 w-24 h-24 rounded-full glass flex items-center justify-center touch-none"
+              onTouchMove={(e) => {
+                const rect = e.currentTarget.getBoundingClientRect();
+                const t = e.touches[0];
+                const dx = t.clientX - (rect.left + rect.width / 2);
+                const dy = t.clientY - (rect.top + rect.height / 2);
+                const dist = Math.min(34, Math.hypot(dx, dy));
+                const ang = Math.atan2(dy, dx);
+                const kx = Math.cos(ang) * dist;
+                const ky = Math.sin(ang) * dist;
+                setJoyKnob({ x: kx, y: ky });
+                joystickVecRef.current = { x: kx / 34, y: ky / 34 };
+              }}
+              onTouchEnd={() => {
+                setJoyKnob({ x: 0, y: 0 });
+                joystickVecRef.current = { x: 0, y: 0 };
+              }}
+            >
+              <div
+                className="w-10 h-10 rounded-full bg-white/40 shadow-lg"
+                style={{ transform: `translate(${joyKnob.x}px, ${joyKnob.y}px)` }}
+              />
+            </div>
+          )}
+
+          {/* SOCIAL CARD MODAL (Click on any NPC) */}
+          {selectedNpc && (
+            <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/50 p-4" onClick={() => setSelectedNpc(null)}>
+              <div className="glass max-w-sm w-full rounded-3xl p-5 space-y-4 shadow-2xl" onClick={(e) => e.stopPropagation()}>
+                <div className="flex items-start justify-between">
+                  <div className="flex items-center gap-3">
+                    <div className="w-12 h-12 rounded-2xl bg-gradient-to-tr from-pink-500 to-orange-500 flex items-center justify-center text-xl font-bold">
+                      {FLAGS.find((f) => f.id === selectedNpc.flag)?.emoji || '😊'}
+                    </div>
+                    <div>
+                      <h3 className="text-lg font-extrabold">{selectedNpc.name}</h3>
+                      <div className="flex items-center gap-1.5 text-xs text-sky-300">
+                        <span>{selectedNpc.identity}</span>
+                        <span>•</span>
+                        <span>{selectedNpc.pronouns}</span>
+                      </div>
+                    </div>
+                  </div>
+                  <button onClick={() => setSelectedNpc(null)} className="text-slate-400 hover:text-white">
+                    <Icon name="x" size={20} />
+                  </button>
+                </div>
+                <p className="text-xs text-slate-200 bg-white/5 p-3 rounded-2xl italic">"{selectedNpc.bio}"</p>
+                <div className="grid grid-cols-2 gap-2">
+                  <button onClick={() => handleNpcAction('hi')} className="py-2.5 px-3 rounded-xl bg-white/10 hover:bg-white/20 text-xs font-bold">
+                    👋 Mandar Oi
+                  </button>
+                  <button onClick={() => handleNpcAction('match')} className="py-2.5 px-3 rounded-xl bg-pink-500 hover:bg-pink-400 text-xs font-bold">
+                    ❤️ Dar Match
+                  </button>
+                  <button onClick={() => handleNpcAction('drink')} className="py-2.5 px-3 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-bold">
+                    🍹 Pagar um Drink
+                  </button>
+                  <button onClick={() => handleNpcAction('dance')} className="py-2.5 px-3 rounded-xl bg-purple-500 hover:bg-purple-400 text-xs font-bold">
+                    💃 Convidar p/ Dançar
+                  </button>
+                </div>
+                <button
+                  onClick={() => handleNpcAction('friend')}
+                  className="w-full py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-xs"
+                >
+                  🤝 {friends.includes(selectedNpc.id) ? 'Já são Amigos!' : 'Adicionar Amigo'}
+                </button>
+              </div>
+            </div>
+          )}
+
+          {/* PARTAGE SHOPPING FITTING ROOM MODAL */}
+          {showFittingRoom && (
+            <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/55 p-4" onClick={() => setShowFittingRoom(false)}>
+              <div className="glass max-w-md w-full rounded-3xl p-5 space-y-4" onClick={(e) => e.stopPropagation()}>
+                <div className="flex items-center justify-between">
+                  <h3 className="text-lg font-extrabold flex items-center gap-2">🛍️ Provador Rápido — Partage</h3>
+                  <button onClick={() => setShowFittingRoom(false)} className="text-slate-400 hover:text-white"><Icon name="x" size={20} /></button>
+                </div>
+                <div>
+                  <label className="text-xs font-bold text-slate-300 block mb-1.5">Trocar Look</label>
+                  <div className="flex flex-wrap gap-1.5">
+                    {OUTFIT_STYLES.map((o) => (
+                      <button
+                        key={o.id}
+                        onClick={() => setAvatarConfig((a) => ({ ...a, outfit: o.id }))}
+                        className={`px-3 py-1.5 rounded-xl text-xs font-semibold ${avatarConfig.outfit === o.id ? 'bg-cyan-500 text-slate-950' : 'bg-white/10'}`}
+                      >
+                        {o.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                <div>
+                  <label className="text-xs font-bold text-slate-300 block mb-1.5">Cor da Blusa</label>
+                  <div className="flex flex-wrap gap-2">
+                    {CLOTH_COLORS.map((c) => (
+                      <button
+                        key={c}
+                        onClick={() => setAvatarConfig((a) => ({ ...a, topColor: c }))}
+                        className={`w-7 h-7 rounded-full ${avatarConfig.topColor === c ? 'ring-2 ring-white scale-110' : ''}`}
+                        style={{ backgroundColor: c }}
+                      />
+                    ))}
+                  </div>
+                </div>
+                <div>
+                  <label className="text-xs font-bold text-slate-300 block mb-1.5">Acessórios</label>
+                  <div className="flex flex-wrap gap-1.5">
+                    {ACCESSORIES.map((acc) => (
+                      <button
+                        key={acc.id}
+                        onClick={() => toggleAccessory(acc.id)}
+                        className={`px-2.5 py-1.5 rounded-xl text-xs font-semibold ${
+                          avatarConfig.accessories.includes(acc.id) ? 'bg-amber-500 text-slate-950' : 'bg-white/10'
+                        }`}
+                      >
+                        {acc.emoji} {acc.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                <button
+                  onClick={() => setShowFittingRoom(false)}
+                  className="w-full py-2.5 rounded-xl bg-gradient-to-r from-cyan-500 to-blue-500 font-bold text-sm"
+                >
+                  Confirmar Novo Look
+                </button>
+              </div>
+            </div>
+          )}
+
+          {/* DOOR TRANSITION OVERLAY */}
+          {transitioning && (
+            <div className="fixed inset-0 z-50 bg-slate-950/95 flex flex-col items-center justify-center gap-3 animate-fadeIn">
+              <div className="text-6xl animate-bounce">{transitioning.emoji}</div>
+              <div className="text-xl font-display font-extrabold text-white">{transitioning.label}</div>
+            </div>
+          )}
+        </div>
+      );
+    }
+
+    const root = ReactDOM.createRoot(document.getElementById('root'));
+    root.render(<App />);
+  </script>
+</body>
+</html>
